@@ -52,7 +52,7 @@ function profileCard(m, opt) {
   const av = mk('span', { className: 'av xl' }, avatar(m, 'xl'), mk('i', { className: 'st ' + statusOf(m) }));
   card.append(banner, mk('div', { className: 'ppHead' }, av, mk('div', { className: 'bdgs' }, badgesOf(m))),
     mk('div', { className: 'ppBody' }, mk('b', { className: 'ppName', textContent: m.name, style: nameStyle(m) }),
-      mk('span', { className: 'ppStatus' }, m.pron && mk('em', { textContent: m.pron }), mk('span', { textContent: `${m.emoji ? m.emoji + ' ' : ''}${m.status || (m.online ? 'Online' : 'Offline')}` })),
+      mk('span', { className: 'ppStatus' }, m.pron && mk('em', { textContent: m.pron }), mk('span', null, m.emoji ? SYMBOLS.node(m.emoji) : null, SYMBOLS.rich(m.status || (m.online ? 'Online' : 'Offline')))),
       rolesOf(m).length > 0 && mk('div', { className: 'ppRoles' }, rolesOf(m).map(r => mk('span', null, mk('i', { style: `background:${r.color || 'var(--dim)'}` }), r.name))),
       m.about && sec('Über mich', mk('p', { textContent: m.about })),
       m.game && sec('Spielt gerade', mk('div', { className: 'ppGame' }, g && (gart(g) || g.icon) ? mk('img', { src: gart(g) || g.icon, alt: '' }) : mk('span', null, ico('pad')), mk('div', null, mk('b', { textContent: m.game }), m.since ? mk('small', { textContent: sinceText(m.since) }) : null))),
@@ -135,7 +135,7 @@ function profileDialog() {
       };
       return mk('div', { className: 'srow' }, file, pick, has && mk('button', { className: 'btn', onclick: () => netTry(removePath, {}, () => { close(); setTimeout(profileDialog, 400); }) }, 'Entfernen'));
     };
-    const emo = mk('button', { type: 'button', className: 'btn peEmo', title: 'Emoji vor dem Status', textContent: d.emoji || '🙂', onclick: e => emojiPop(e.currentTarget, x => { d.emoji = x; emo.textContent = x; paint(); }) });
+    const emo = mk('button', { type: 'button', className: 'btn peEmo', title: 'Symbol vor dem Status', onclick: e => emojiPop(e.currentTarget, x => { d.emoji = x; emo.replaceChildren(SYMBOLS.node(x)); paint(); }) }, SYMBOLS.node(d.emoji || '🙂'));
     form.append(...[field('Profilbild', up('/avatar', 'Bild oder GIF wählen', null, '/v1/avatar/remove', !!me.av), v3() ? 'Auch animiert, bis 10 MB.' : 'Auch animiert. Dein Server nimmt in seiner jetzigen Fassung bis 500 KB an, mit Fassung 3 sind es 10 MB.'),
       v3() && field('Banner', up('/banner', 'Bild oder GIF wählen', [960, 340], '/v1/banner/remove', !!me.bn), 'Liegt oben in deiner Profilkarte. Auch animiert, bis 10 MB.'),
       field('Name', text('name', 24)), v3() && field('Pronomen', text('pron', 24, 'zum Beispiel er/ihm')),
@@ -187,7 +187,7 @@ function friendCard(m) {
   return mk('div', { className: 'fcard' + (m.game ? ' play' : ''), style: `--p1:${m.color || `hsl(${hueOf(m.id)} 55% 42%)`}` },
     g && (ghero(g) || gart(g)) ? mk('img', { className: 'fbg', src: ghero(g) || gart(g), alt: '' }) : null,
     mk('div', { className: 'ftop' }, mk('span', { className: 'av' }, avatar(m.id), mk('i', { className: 'st ' + statusOf(m) })), mk('div', { className: 'ftx' }, mk('b', { textContent: m.name, style: nameStyle(m.id), data: { user: m.id } }),
-      mk('span', { className: m.game ? 'play' : '' }, m.game ? `Spielt ${m.game}` : room ? `Im Sprachraum ${room.name}` : `${m.emoji ? m.emoji + ' ' : ''}${m.status || 'Online'}`), m.game && m.since ? mk('small', { textContent: sinceText(m.since) }) : null)),
+      mk('span', { className: m.game ? 'play' : '' }, m.game ? `Spielt ${m.game}` : room ? `Im Sprachraum ${room.name}` : [m.emoji ? SYMBOLS.node(m.emoji) : null, ...SYMBOLS.rich(m.status || 'Online')]), m.game && m.since ? mk('small', { textContent: sinceText(m.since) }) : null)),
     mk('div', { className: 'fact' }, g && mk('button', { className: 'btn primary', onclick: () => launch(g) }, ico('play'), 'Auch spielen'),
       room && mk('button', { className: 'btn', onclick: () => { go('friends'); joinVoice(room.id); } }, ico('mic'), 'Dazukommen'), mk('button', { className: 'btn', onclick: () => go('friends') }, ico('send'), 'Schreiben')));
 }

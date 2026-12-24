@@ -397,14 +397,22 @@ function ask(o) {
 }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
-// ---- Mikrofon: einmalige Zustimmung. Das Programm fragt hier nach, sobald der Sprachchat das Mikrofon zum ersten Mal oeffnen will. ----
-async function micAsk() {
-  const ok = !!await ask({ title: 'Mikrofon für den Sprachchat erlauben?', text: 'Game Hub nutzt dein Mikrofon nur, solange du in einem Sprachraum bist. Dein Ton geht verschlüsselt direkt an die anderen im Raum. Du wirst nur dieses eine Mal gefragt; zurücknehmen kannst du es unter Einstellungen › Info.', ok: 'Erlauben' });
-  if (ok) S = Object.assign({}, S, { micAllowed: true });
-  say('micAnswer', { ok });
+// ---- Mikrofon und Kamera: einmalige Zustimmung. Das Programm fragt hier nach, sobald ein Sprachraum das Geraet zum ersten Mal oeffnen will. ----
+const DEVICE_PERMS = {
+  mic: { key: 'micAllowed', title: 'Mikrofon für den Sprachchat erlauben?', text: 'Game Hub nutzt dein Mikrofon nur, solange du in einem Sprachraum bist. Dein Ton geht verschlüsselt direkt an die anderen im Raum. Du wirst nur dieses eine Mal gefragt; zurücknehmen kannst du es unter Einstellungen › Info.' },
+  cam: { key: 'camAllowed', title: 'Kamera für Sprachräume erlauben?', text: 'Game Hub nutzt deine Kamera nur, wenn du sie in einem Sprachraum selbst einschaltest, und schaltet sie beim Verlassen wieder aus. Dein Bild geht verschlüsselt direkt an die anderen im Raum. Du wirst nur dieses eine Mal gefragt; zurücknehmen kannst du es unter Einstellungen › Info.' },
+};
+async function permAsk(kind) {
+  const p = DEVICE_PERMS[kind]; if (!p) return say('permAnswer', { kind, ok: false });
+  const ok = !!await ask({ title: p.title, text: p.text, ok: 'Erlauben' });
+  if (ok) S = Object.assign({}, S, { [p.key]: true });
+  say('permAnswer', { kind, ok });
 }
 function micBlocked() {   // Game Hub darf, aber Windows gibt das Mikrofon nicht frei
-  ask({ title: 'Windows gibt das Mikrofon nicht frei', text: 'In Game Hub ist das Mikrofon erlaubt, aber Windows blockiert es. Schalte unter Datenschutz und Sicherheit › Mikrofon den Zugriff ein, auch den Punkt „Desktop-Apps den Zugriff auf das Mikrofon erlauben“.', ok: 'Windows-Einstellung öffnen' }).then(v => { if (v) say('openMicPrivacy'); });
+  ask({ title: 'Windows gibt das Mikrofon nicht frei', text: 'In Game Hub ist das Mikrofon erlaubt, aber Windows blockiert es. Schalte unter Datenschutz und Sicherheit › Mikrofon den Zugriff ein, auch den Punkt „Desktop-Apps den Zugriff auf das Mikrofon erlauben“.', ok: 'Windows-Einstellung öffnen' }).then(v => { if (v) say('openPrivacy', { what: 'mic' }); });
+}
+function camBlocked() {
+  ask({ title: 'Windows gibt die Kamera nicht frei', text: 'In Game Hub ist die Kamera erlaubt, aber Windows blockiert sie. Schalte unter Datenschutz und Sicherheit › Kamera den Zugriff ein, auch den Punkt „Desktop-Apps den Zugriff auf die Kamera erlauben“.', ok: 'Windows-Einstellung öffnen' }).then(v => { if (v) say('openPrivacy', { what: 'cam' }); });
 }
 
 // ---- Seitenleiste, Kopf und Seitenwechsel ----
@@ -510,7 +518,7 @@ function renderHints() {
   const h = (keys, text) => mk('span', null, ...keys, text);
   const onGame = document.activeElement && document.activeElement.classList.contains('game');
   $('hints').replaceChildren(...(input === 'pad'
-    ? [h([kbd('A', 'pad')], onGame ? 'Spielen' : 'Auswählen'), onGame && h([kbd('X', 'pad')], 'Favorit'), onGame && h([kbd('Y', 'pad')], 'Menü'), h([kbd('B', 'pad')], 'Zurück'), h([kbd('LB', 'pad wide'), kbd('RB', 'pad wide')], 'Bereich'), h([kbd('☰', 'pad')], 'Einstellungen')]
+    ? [h([kbd('A', 'pad')], onGame ? 'Spielen' : 'Auswählen'), onGame && h([kbd('X', 'pad')], 'Favorit'), onGame && h([kbd('Y', 'pad')], 'Menü'), h([kbd('B', 'pad')], 'Zurück'), h([kbd('LB', 'pad wide'), kbd('RB', 'pad wide')], 'Bereich'), h([mk('kbd', { className: 'pad' }, ico('menu'))], 'Einstellungen')]
     : [h([kbd('↵')], onGame ? 'Spielen' : 'Auswählen'), h([kbd('←'), kbd('↑'), kbd('↓'), kbd('→')], 'Bewegen'), onGame && h([kbd('F')], 'Favorit'), onGame && h([kbd('M')], 'Menü'), h([kbd('Strg F')], 'Suchen'), h([kbd('F11')], 'Vollbild')]).filter(Boolean));
 }
 function setInput(m) { if (input === m) return; input = m; document.body.dataset.input = m; renderHints(); }
@@ -662,7 +670,7 @@ if (host) host.addEventListener('message', e => {
     refresh();
   }
   else if (type === 'net') onNet(data);
-  else if (type === 'micAsk') micAsk();
+  else if (type === 'permAsk') permAsk(data);
   else if (type === 'owned') { const sig = JSON.stringify(data || []); if (sig === ownedSig) return; ownedSig = sig; owned = data || []; refresh(); }
   else if (type === 'downloads') {
     const was = downloads.map(d => d.id).join(), now = (data || []).map(d => d.id).join();

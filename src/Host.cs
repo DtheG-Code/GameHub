@@ -166,8 +166,9 @@ namespace GameHub
     {
         const string LauncherOrigin = "https://launcher.example/launcher/";
         const string LauncherHost = "launcher.example";
-        // Anfragen nach dem Mikrofon, die auf die einmalige Zustimmung in der Oberflaeche warten
-        readonly List<KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>> micWait = new List<KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>>();
+        // Anfragen nach Mikrofon oder Kamera, die auf die einmalige Zustimmung in der Oberflaeche warten
+        class PermAsk { public string Kind; public CoreWebView2PermissionRequestedEventArgs Args; public CoreWebView2Deferral Deferral; }
+        readonly List<PermAsk> permWait = new List<PermAsk>();
         const string TestOrigin = "https://test.example/";
         const string RemotePlayUrl = "https://www.xbox.com/de-DE/remoteplay";
         const string CloudUrl = "https://www.xbox.com/de-DE/play";
@@ -375,20 +376,26 @@ namespace GameHub
             if (steamArt != null) w.SetVirtualHostNameToFolderMapping("steamart.example", steamArt, CoreWebView2HostResourceAccessKind.DenyCors);
             w.NavigationStarting += (s, e) => { if (!e.Uri.StartsWith(LauncherOrigin)) e.Cancel = true; };
             w.WebMessageReceived += OnLauncherMessage;
-            // Mikrofon darf nur die eigene Oberflaeche nutzen (Sprachchat), und erst nach einer einmaligen Zustimmung dort.
+            // Mikrofon und Kamera darf nur die eigene Oberflaeche nutzen (Sprachraeume), und jedes erst nach einer einmaligen Zustimmung dort.
             // Die Anfrage nennt nur die Herkunft (https://launcher.example/), nicht die Seite: deshalb nach dem Rechnernamen vergleichen.
             w.PermissionRequested += (s, e) =>
             {
                 e.SavesInProfile = false;   // nichts im Browser-Profil merken: eine dort gespeicherte Ablehnung liesse sich in der Oberflaeche nicht aufheben
                 Uri u;
                 var own = Uri.TryCreate(e.Uri, UriKind.Absolute, out u) && u.Scheme == "https" && u.Host == LauncherHost;
-                if (!own || e.PermissionKind != CoreWebView2PermissionKind.Microphone) { e.State = CoreWebView2PermissionState.Deny; return; }
-                if (Flag(ReadSettings() as Dict, "micAllowed", false)) { e.State = CoreWebView2PermissionState.Allow; return; }
-                micWait.Add(new KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>(e, e.GetDeferral()));
-                if (micWait.Count == 1) Send(launcher, "micAsk", null);
+                var kind = e.PermissionKind == CoreWebView2PermissionKind.Microphone ? "mic" : e.PermissionKind == CoreWebView2PermissionKind.Camera ? "cam" : null;
+                if (!own || kind == null) { e.State = CoreWebView2PermissionState.Deny; return; }
+                if (Flag(ReadSettings() as Dict, kind + "Allowed", false)) { e.State = CoreWebView2PermissionState.Allow; return; }
+                var first = !permWait.Any(x => x.Kind == kind);
+                permWait.Add(new PermAsk { Kind = kind, Args = e, Deferral = e.GetDeferral() });
+                if (first) Send(launcher, "permAsk", kind);
             };
             // Aeltere Fassungen haben das Mikrofon wegen eines falschen Adressvergleichs abgelehnt und das im Profil gespeichert: zuruecksetzen.
-            try { await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Microphone, "https://" + LauncherHost, CoreWebView2PermissionState.Default); }
+            try
+            {
+                await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Microphone, "https://" + LauncherHost, CoreWebView2PermissionState.Default);
+                await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Camera, "https://" + LauncherHost, CoreWebView2PermissionState.Default);
+            }
             catch (Exception ex) { Log("Mikrofon-Freigabe zuruecksetzen: " + ex.Message); }
             // Dateien vom eigenen Server (verschluesselte Anhaenge, Profilbilder) laufen ueber das Programm und dessen gesicherte Verbindung
             w.AddWebResourceRequestedFilter(NetOrigin + "*", CoreWebView2WebResourceContext.All);
@@ -616,13 +623,17 @@ namespace GameHub
                     case "openStore": { var g = games.Find(x => x.id == id) ?? owned.Find(x => x.id == id); if (g != null && g.store != null && (g.store.StartsWith("https://") || g.store.StartsWith("ms-windows-store://"))) Process.Start(new ProcessStartInfo(g.store) { UseShellExecute = true }); break; }
                     case "shortcut": DesktopShortcut(id); break;
                     case "openData": Process.Start("explorer.exe", "\"" + Paths.Data + "\""); break;
-                    case "openMicPrivacy": Process.Start(new ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true }); break;
-                    case "micAnswer":
+                    case "openPrivacy": Process.Start(new ProcessStartInfo(Str(m, "what") == "cam" ? "ms-settings:privacy-webcam" : "ms-settings:privacy-microphone") { UseShellExecute = true }); break;
+                    case "permAnswer":
                         {
-                            var ok = Flag(m, "ok", false);
-                            if (ok) SaveSettings(new Dict { { "micAllowed", true } });
-                            foreach (var a in micWait) { try { a.Key.State = ok ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; a.Value.Complete(); } catch (Exception) { } }
-                            micWait.Clear();
+                            var ok = Flag(m, "ok", false); var kind = Str(m, "kind");
+                            if (kind != "mic" && kind != "cam") break;
+                            if (ok) SaveSettings(new Dict { { kind + "Allowed", true } });
+                            foreach (var a in permWait.Where(x => x.Kind == kind).ToList())
+                            {
+                                try { a.Args.State = ok ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; a.Deferral.Complete(); } catch (Exception) { }
+                                permWait.Remove(a);
+                            }
                             break;
                         }
                     case "autostart": SetAutostart(Flag(m, "on", false)); SendSystem(); break;

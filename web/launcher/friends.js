@@ -275,7 +275,7 @@ function paintBanner() {
 }
 
 // ---- Raumliste ----
-function roomIcon(r) { return r.icon ? mk('span', { className: 'rIcon emo', textContent: r.icon }) : mk('span', { className: 'rIcon' }, ico(r.private ? 'lock' : r.kind === 'voice' ? 'sound' : 'hash')); }
+function roomIcon(r) { return r.icon ? mk('span', { className: 'rIcon emo' }, SYMBOLS.node(r.icon)) : mk('span', { className: 'rIcon' }, ico(r.private ? 'lock' : r.kind === 'voice' ? 'sound' : 'hash')); }
 function roomMenu(r, x, y) {
   openMenu([{ title: { icon: r.private ? 'lock' : r.kind === 'voice' ? 'sound' : 'hash', name: r.name, sub: r.private ? `Privater Raum · ${r.members.length} Mitglieder` : r.kind === 'voice' ? 'Sprachkanal' : 'Textkanal' } },
     r.kind === 'voice' && (Voice.st.room === r.id ? { icon: 'hang', text: 'Sprache verlassen', act: () => Voice.leave() } : { icon: 'mic', text: 'Sprache beitreten', act: () => joinVoice(r.id) }),
@@ -289,7 +289,7 @@ function roomDialog(r, priv, kind) {
     const name = mk('input', { className: 'text', maxLength: 32, value: r ? r.name : '', placeholder: 'Name des Raums' }), topic = mk('input', { className: 'text', maxLength: 120, value: r ? r.topic : '', placeholder: 'Worum geht es hier?' });
     let icon = r ? r.icon : '', k = r ? r.kind : kind || 'text';
     const chosen = new Set(r && r.private ? r.members : [net.me.id]);
-    const icons = mk('div', { className: 'emoRow' }, ['', '💬', '🎮', '🎬', '📸', '🏆', '🔥', '🎧', '🚀', '☕', '🍕', '🤖'].map(e => { const b = mk('button', { type: 'button', className: e === icon ? 'on' : '', textContent: e || '–', onclick: () => { icon = e; for (const x of icons.children) x.classList.toggle('on', x === b); } }); return b; }));
+    const icons = mk('div', { className: 'emoRow' }, ['', '💬', '🎮', '🎬', '📸', '🏆', '🔥', '🎧', '🚀', '☕', '🍕', '🤖'].map(e => { const b = mk('button', { type: 'button', className: e === icon ? 'on' : '', title: e ? '' : 'Kein eigenes Symbol', onclick: () => { icon = e; for (const x of icons.children) x.classList.toggle('on', x === b); } }, e ? SYMBOLS.node(e) : '–'); return b; }));
     const kinds = !r && mk('div', { className: 'seg' }, [['text', 'Text'], ['voice', 'Sprache']].map(([v, t]) => { const b = mk('button', { type: 'button', className: v === k ? 'on' : '', textContent: t, onclick: () => { k = v; for (const x of kinds.children) x.classList.toggle('on', x === b); } }); return b; }));
     const people = priv && mk('div', { className: 'pick' }, net.members.filter(m => m.id !== net.me.id).map(m => { const b = mk('button', { type: 'button', className: chosen.has(m.id) ? 'on' : '', onclick: () => { chosen.has(m.id) ? chosen.delete(m.id) : chosen.add(m.id); b.classList.toggle('on'); } }, avatar(m.id, 'xs'), mk('span', { textContent: m.name }), ico('check')); return b; }));
     body.append(field('Name', name), field('Thema', topic), field('Symbol', icons), kinds && field('Art', kinds, 'In jedem Raum kann geschrieben werden. Sprachräume haben zusätzlich Sprache und Bildschirm.'),
@@ -309,7 +309,7 @@ function reactRow(v, per) {
   const row = mk('div', { className: 'mReacts' });
   for (const [emoji, list] of per || []) {
     const mine = list.find(x => x.from === net.me.id);
-    row.append(mk('button', { className: mine ? 'on' : '', title: list.map(x => memberName(x.from)).join(', '), onclick: () => mine ? netTry('/v1/room/delete', { room: social.room, id: mine.id }) : sendMessage(social.room, { t: 'react', ref: v.id, emoji }) }, mk('span', { textContent: emoji }), mk('b', { textContent: list.length })));
+    row.append(mk('button', { className: mine ? 'on' : '', title: list.map(x => memberName(x.from)).join(', '), onclick: () => mine ? netTry('/v1/room/delete', { room: social.room, id: mine.id }) : sendMessage(social.room, { t: 'react', ref: v.id, emoji }) }, SYMBOLS.node(emoji), mk('b', { textContent: list.length })));
   }
   return row;
 }
@@ -328,7 +328,7 @@ const onlyEmoji = t => t.length <= 12 && /^(?:\p{Extended_Pictographic}|\p{Emoji
 function msgNode(v, prev, reacts) {
   const cont = prev && prev.from === v.from && v.at - prev.at < 300000 && new Date(prev.at).toDateString() === new Date(v.at).toDateString();
   const mine = v.from === net.me.id, node = mk('div', { className: 'm' + (cont ? ' cont' : '') + (mine ? ' mine' : ''), data: { id: v.id } });
-  const acts = mk('div', { className: 'mActs' }, QUICK.slice(0, 3).map(e => mk('button', { textContent: e, title: 'Reagieren', onclick: () => sendMessage(social.room, { t: 'react', ref: v.id, emoji: e }) })),
+  const acts = mk('div', { className: 'mActs' }, QUICK.slice(0, 3).map(e => mk('button', { title: 'Reagieren', onclick: () => sendMessage(social.room, { t: 'react', ref: v.id, emoji: e }) }, SYMBOLS.node(e))),
     mk('button', { title: 'Mehr Reaktionen', onclick: ev => emojiPop(ev.currentTarget, e => sendMessage(social.room, { t: 'react', ref: v.id, emoji: e })) }, ico('plus')),
     (mine || canDo('messages')) && mk('button', { title: 'Löschen', className: 'del', onclick: async () => { if (await ask({ title: 'Nachricht löschen?', text: 'Sie wird für alle entfernt, auch vom Server.', ok: 'Löschen', danger: true })) netTry('/v1/room/delete', { room: social.room, id: v.id }); } }, ico('trash')));
   const body = mk('div', { className: 'mBody' });
@@ -336,7 +336,7 @@ function msgNode(v, prev, reacts) {
     v.state === 'ok' && !v.verified && mk('span', { className: 'warn', title: 'Die Unterschrift passt zu keinem Gerät, das dieser PC von diesem Mitglied kennt.' }, ico('info'), 'nicht bestätigt')));
   if (v.state === 'nokey') body.append(mk('div', { className: 'mText dim', textContent: 'Für diese Nachricht hat dieses Gerät keinen Schlüssel.' }));
   else if (v.state !== 'ok') body.append(mk('div', { className: 'mText dim', textContent: 'Diese Nachricht lässt sich nicht entschlüsseln.' }));
-  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : ''), textContent: v.text })); if (v.att) body.append(imageNode(v.att)); }
+  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : '') }, SYMBOLS.rich(v.text))); if (v.att) body.append(imageNode(v.att)); }
   body.append(reactRow(v, reacts));
   node.append(cont ? mk('time', { className: 'mSide', textContent: timeOf(v.at) }) : avatar(v.from, 'mAv'), body, acts);
   return node;
@@ -358,7 +358,7 @@ function popover(anchor, cls, build) {
   p.style.top = Math.max(8, r.top - p.offsetHeight - 8) + 'px';
   addEventListener('mousedown', out, true);
 }
-function emojiPop(anchor, pick) { popover(anchor, 'emojis', (p, close) => p.append(...EMOJI.map(e => mk('button', { textContent: e, onclick: () => { pick(e); close(); } })))); }
+function emojiPop(anchor, pick) { popover(anchor, 'emojis', (p, close) => p.append(...EMOJI.map(e => mk('button', { onclick: () => { pick(e); close(); } }, SYMBOLS.node(e))))); }
 function gifPop(anchor) {
   popover(anchor, 'gifs', (p, close) => {
     const grid = mk('div', { className: 'grid' }), file = mk('input', { type: 'file', accept: 'image/gif,image/webp,image/png,image/jpeg', hidden: true, multiple: true });
@@ -381,7 +381,7 @@ function memberCard(id) {
     const vol = soc().voice.vol[id] == null ? 100 : soc().voice.vol[id];
     const slider = mk('input', { type: 'range', min: 0, max: 100, value: vol, oninput: () => { Voice.setVolume(id, +slider.value); }, onchange: () => saveVoice({ vol: Object.assign({}, soc().voice.vol, { [id]: +slider.value }) }) });
     body.append(mk('div', { className: 'pCard' }, mk('div', { className: 'pBanner', style: `background:linear-gradient(120deg, ${m.color || `hsl(${hueOf(id)} 55% 40%)`}, transparent 130%)` }), avatar(id, 'xl'),
-      mk('div', { className: 'pTx' }, mk('b', { style: nameStyle(id), textContent: m.name }), mk('span', { textContent: m.game ? `Spielt ${m.game}` : m.status || (m.online ? 'Online' : 'Offline') }), m.about && mk('p', { textContent: m.about }))),
+      mk('div', { className: 'pTx' }, mk('b', { style: nameStyle(id), textContent: m.name }), mk('span', null, SYMBOLS.rich(m.game ? `Spielt ${m.game}` : m.status || (m.online ? 'Online' : 'Offline'))), m.about && mk('p', { textContent: m.about }))),
       inMyVoice && field('Lautstärke für dich', slider),
       mk('h6', { textContent: 'Geräte' }),
       mk('div', { className: 'devs' }, E2E.devicesOf(id).map(d => mk('div', { className: 'dev' + (d.trusted ? '' : ' bad') }, ico(d.trusted ? 'passkey' : 'info'), mk('div', null, mk('b', { textContent: d.name + (d.device === net.me.device ? ' (dieses Gerät)' : '') }), mk('span', { textContent: d.changed ? 'Schlüssel geändert: bekommt keine Raumschlüssel' : d.trusted ? 'Bekannt' : 'Noch nicht bestätigt: bekommt keine Raumschlüssel' })), mk('code', { textContent: d.code }),
@@ -419,6 +419,13 @@ async function joinVoice(id) {
   try { await Voice.join(id); beep('join'); if (social.room !== id) openRoom(id); }
   catch (e) { if (e.micBlocked) micBlocked(); else toast(e.message); }
 }
+let camBusy = false;
+async function toggleCam() {
+  if (camBusy) return;
+  if (Voice.st.cam) return Voice.stopCam();
+  camBusy = true;
+  try { await Voice.startCam(); } catch (e) { if (e.camBlocked) camBlocked(); else toast(e.message); } finally { camBusy = false; }
+}
 function toggleMute() { Voice.setMuted(!Voice.st.muted); beep(Voice.st.muted ? 'mute' : 'unmute'); }
 function paintVoiceBar() {
   const el = $s('sVoiceBar'); if (!el) return;
@@ -430,7 +437,8 @@ function paintVoiceBar() {
   const b = (icon, title, on, act, cls) => mk('button', { className: 'vb' + (on ? ' on' : '') + (cls ? ' ' + cls : ''), title, onclick: act }, ico(icon));
   el.replaceChildren(mk('div', { className: 'vTx' + (bad.length ? ' bad' : wait.length ? ' wait' : '') }, mk('b', null, mk('i'), text), mk('span', { textContent: r.name })),
     mk('div', { className: 'vBtns' }, b(v.muted || v.deaf ? 'micoff' : 'mic', v.muted ? 'Mikrofon einschalten' : 'Mikrofon stumm (Strg + Alt + M)', v.muted || v.deaf, toggleMute), b(v.deaf ? 'headoff' : 'head', v.deaf ? 'Wieder zuhören' : 'Taub schalten', v.deaf, () => Voice.setDeaf(!v.deaf)),
-      b('screen', v.screen ? 'Bildschirm nicht mehr teilen' : 'Bildschirm teilen', !!v.screen, () => v.screen ? Voice.stopScreen() : Voice.startScreen().catch(e => toast(e.message)), 'good'), b('gear', 'Sprache und Mikrofon', false, voiceDialog), b('hang', 'Sprache verlassen', false, () => { Voice.leave(); beep('leave'); }, 'hang')));
+      b(v.cam ? 'video' : 'videooff', v.cam ? 'Kamera ausschalten' : 'Kamera einschalten', !!v.cam, toggleCam, 'good'),
+      b('screen', v.screen ? 'Bildschirm nicht mehr teilen' : 'Bildschirm teilen', !!v.screen, () => v.screen ? Voice.stopScreen() : Voice.startScreen().catch(e => toast(e.message)), 'good'), b('gear', 'Sprache, Mikrofon und Kamera', false, voiceDialog), b('hang', 'Sprache verlassen', false, () => { Voice.leave(); beep('leave'); }, 'hang')));
   if (bad.length && !social.toldRelay) { social.toldRelay = true; toast('Zu einem Mitglied klappt keine direkte Verbindung. Das liegt am Router oder Anschluss; dafür braucht der Server ein Relais (TURN).'); }
 }
 function paintTalking() {
@@ -439,15 +447,17 @@ function paintTalking() {
 }
 function voiceDialog() {
   let meter = 0;
-  modal('Sprache und Mikrofon', async body => {
+  modal('Sprache, Mikrofon und Kamera', async body => {
     const v = soc().voice, sel = (list, cur, change, none) => { const s = mk('select', { className: 'text', onchange: () => change(s.value) }, mk('option', { value: '', textContent: none }), list.map(d => mk('option', { value: d.deviceId, textContent: d.label || 'Gerät', selected: d.deviceId === cur }))); return s; };
     const redo = () => Voice.reopenMic().catch(e => toast(e.message));
     const bar = mk('div', { className: 'meter' }, mk('i'), mk('b'));
     const gate = mk('input', { type: 'range', min: 0, max: 100, value: Math.round(v.gate * 1000), oninput: () => { bar.lastChild.style.left = gate.value + '%'; }, onchange: () => saveVoice({ gate: +gate.value / 1000 }) });
     bar.lastChild.style.left = gate.value + '%';
-    let dev = { inputs: [], outputs: [] }; try { dev = await Voice.devices(); } catch (e) { }
+    let dev = { inputs: [], outputs: [], cams: [] }; try { dev = await Voice.devices(); } catch (e) { }
     body.append(field('Mikrofon', sel(dev.inputs, v.input, x => { saveVoice({ input: x }); redo(); }, 'Standard von Windows'), Voice.st.room ? '' : 'Die Namen der Geräte erscheinen, sobald du einmal in einem Sprachraum warst.'),
       field('Ausgabe', sel(dev.outputs, v.output, x => { saveVoice({ output: x }); Voice.setOutput(x); }, 'Standard von Windows')),
+      field('Kamera', sel(dev.cams, v.cam, x => { saveVoice({ cam: x }); Voice.reopenCam().catch(e => toast(e.message)); }, 'Standard von Windows'), dev.cams.some(d => d.label) ? '' : 'Die Namen der Kameras erscheinen, sobald du die Kamera einmal eingeschaltet hast.'),
+      toggle('Eigenes Bild spiegeln', v.mirror !== false, x => { saveVoice({ mirror: x }); paintStage(); }, 'Nur deine eigene Vorschau, wie in einem Spiegel. Die anderen sehen dich immer richtig herum.'),
       toggle('Echo unterdrücken', v.ec, x => { saveVoice({ ec: x }); redo(); }, 'Verhindert, dass andere sich selbst über deine Lautsprecher hören.'),
       toggle('Rauschen unterdrücken', v.ns, x => { saveVoice({ ns: x }); redo(); }, 'Filtert Lüfter und Tastatur.'),
       toggle('Lautstärke automatisch angleichen', v.agc, x => { saveVoice({ agc: x }); redo(); }),

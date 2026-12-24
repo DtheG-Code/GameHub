@@ -12,6 +12,14 @@ const drive = new DriveSense();
 function setSetting(k, v) { S = Object.assign({}, S, { [k]: v }); applySettings(); say('saveSettings', { [k]: v }); }
 
 // Oberflaeche ohne innerHTML, damit die Sicherheitsregeln der Xbox-Seite sie nicht blockieren.
+// Schliessen-Kreuz als Zeichnung statt als Schriftzeichen
+function xIcon() {
+  const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true');
+  s.style.cssText = 'width:1em;height:1em;display:block;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round';
+  p.setAttribute('d', 'M6 6l12 12M18 6 6 18'); s.append(p);
+  return s;
+}
 function el(tag, props, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) k === 'text' ? e.textContent = v : k.startsWith('on') ? e.addEventListener(k.slice(2), v) : e.setAttribute(k, v);

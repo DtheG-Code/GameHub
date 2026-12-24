@@ -57,13 +57,13 @@ const quick = {
       const btn = el('button', { class: pad.latch === q.b ? 'held' : '', title: `${XPC_ACTIONS[q.b] || q.b}: ${QUICK_MODES[q.m] || QUICK_MODES.tap}`, onclick: () => { if (!this.edit) this.fire(q); } },
         el('i', { text: String(i + 1) }), el('span', { text: q.n }));
       if (key) btn.append(el('kbd', { text: key }));
-      if (this.edit) btn.append(el('b', { class: 'del', text: '✕', title: 'Knopf entfernen', onclick: e => { e.stopPropagation(); this.store(this.list().filter((_, k) => k !== i)); } }));
+      if (this.edit) btn.append(el('b', { class: 'del', title: 'Knopf entfernen', onclick: e => { e.stopPropagation(); this.store(this.list().filter((_, k) => k !== i)); } }, xIcon()));
       return btn;
     });
     const tools = el('div', { class: 'tools' },
       el('button', { text: 'Anheften', 'aria-pressed': String(!!S.quickPin), title: 'Leiste beim Spielen als Spickzettel stehen lassen', onclick: () => setSetting('quickPin', !S.quickPin) }),
       el('button', { text: this.edit ? 'Fertig' : 'Bearbeiten', 'aria-pressed': String(this.edit), onclick: () => { this.edit = !this.edit; this.render(); } }),
-      el('button', { text: '✕', title: 'Schließen (F3)', onclick: () => this.toggle(false) }));
+      el('button', { title: 'Schließen (F3)', onclick: () => this.toggle(false) }, xIcon()));
     b.replaceChildren(...items, tools);
     if (this.edit) b.append(this.form());
   },

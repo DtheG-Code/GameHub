@@ -718,15 +718,27 @@ img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .tile .icon { position: absolute; right: .5rem; top: .5rem; background: rgb(0 0 0 / .55); color: #fff; opacity: 0; transition: opacity .15s; }
 .tile:hover .icon { opacity: 1; }
 .tile:fullscreen { border-radius: 0; }
+/* Kamera im Sprachraum: Das Bild fuellt die Kachel, der Name liegt auf einem weichen Verlauf, wer spricht bekommt einen gruenen Rahmen */
+.tile.person.cam { background: #05070b; }
+.tile.cam video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.tile.cam.mirror video { transform: scaleX(-1); }
+.tile.cam .shade { position: absolute; inset: auto 0 0 0; height: 40%; background: linear-gradient(to top, rgb(0 0 0 / .66), rgb(0 0 0 / .18) 55%, transparent); pointer-events: none; }
+.tile.cam::after { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 .2rem var(--console); opacity: 0; transition: opacity .14s; pointer-events: none; }
+.tile.person.cam.talk { box-shadow: 0 0 2.2rem rgb(111 220 140 / .2); }
+.tile.cam.talk::after { opacity: 1; }
+.tile.cam .tag { background: rgb(8 10 14 / .5); }
+.tile .tBtns { position: absolute; right: .5rem; top: .5rem; display: flex; gap: .3rem; opacity: 0; transform: translateY(-.2rem); transition: opacity .15s, transform .18s var(--ease); }
+.tile:hover .tBtns, .tile:focus-within .tBtns { opacity: 1; transform: none; }
+.tile .tBtns .icon { position: static; opacity: 1; background: rgb(8 10 14 / .6); backdrop-filter: blur(.5rem); }
+.tile .tBtns .icon:hover { background: rgb(255 255 255 / .22); }
+.tile .tBtns .icon.on { background: var(--pc); color: #14161b; }
+.tile.cam:fullscreen video { object-fit: contain; }
+.tile.cam:fullscreen .tBtns { right: 1rem; top: 1rem; }
+.vGrid.hasScreen .person.cam { flex: 0 0 10.3rem; }
+.vGrid.hasScreen .person.cam.spot { flex: 1 1 100%; height: calc(100% - 6.6rem); min-height: 6rem; }
+.vGrid.hasScreen .person.cam.spot video { object-fit: contain; }
 .vEmpty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .35rem; color: var(--dim); text-align: center; padding: 1rem; }
 .vEmpty b { font: 600 1.25rem var(--display); color: var(--text); }
-.ring { position: relative; display: grid; place-items: center; width: 4.2rem; height: 4.2rem; border-radius: 50%; background: rgb(255 255 255 / .08); color: var(--text); margin-bottom: .6rem; }
-.ring::before, .ring::after { content: ''; position: absolute; inset: 0; border-radius: 50%; box-shadow: 0 0 0 1px color-mix(in srgb, var(--sa) 60%, transparent); animation: ringOut 2.6s ease-out infinite; }
-.ring::after { animation-delay: 1.3s; }
-@keyframes ringOut { from { transform: scale(1); opacity: .8; } to { transform: scale(1.9); opacity: 0; } }
-.ring .ico { width: 1.7rem; height: 1.7rem; }
-.ring .rIcon { width: auto; color: var(--text); font-size: 1.7rem; }
-.ring .rIcon .ico { width: 1.7rem; height: 1.7rem; }
 .vCall { flex: none; display: flex; justify-content: center; gap: .6rem; padding: .7rem 1rem .9rem; }
 .cb { display: grid; place-items: center; width: 3.1rem; height: 3.1rem; border-radius: 50%; background: rgb(255 255 255 / .1); color: var(--text); transition: background .15s, transform .18s var(--ease), color .15s; animation: tileIn .3s var(--ease) both; }
 .cb:nth-child(2) { animation-delay: .04s; } .cb:nth-child(3) { animation-delay: .08s; } .cb:nth-child(4) { animation-delay: .12s; } .cb:nth-child(5) { animation-delay: .16s; }
@@ -1210,3 +1222,17 @@ img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .xWay li .ico { width: 1rem; height: 1rem; color: var(--console); flex: none; margin-top: .16rem; }
 .xWay .btn { margin-top: auto; }
 @media (max-width: 64rem) { .xWays { grid-template-columns: minmax(0, 1fr); } .xHero .art { display: none; } }
+
+/* Gezeichnete Symbole statt der Emoji-Schrift: Reaktionen, Auswahl, Raum- und Statussymbole */
+.sym { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.27em; flex: none; }
+.symTxt { font-family: "Segoe UI Emoji", "Segoe UI Symbol", sans-serif; }
+.mText .sym { margin: 0 .05em; }
+.mText.big .sym { width: 1.12em; height: 1.12em; margin: 0 .06em; }
+.spop.emojis button, .emoRow button, .mActs button, .peEmo { display: grid; place-items: center; }
+.spop.emojis .sym { width: 1.5rem; height: 1.5rem; }
+.emoRow .sym { width: 1.4rem; height: 1.4rem; }
+.mActs button .sym { width: 1.15rem; height: 1.15rem; }
+.mReacts button .sym { width: 1.05rem; height: 1.05rem; vertical-align: 0; }
+.rIcon.emo .sym { width: 1.05rem; height: 1.05rem; }
+.peEmo .sym { width: 1.35rem; height: 1.35rem; }
+.mem .tx .sym, .ppStatus .sym, .meBtn .sym, .pTx .sym { width: 1.05em; height: 1.05em; margin-right: .28em; vertical-align: -.2em; }

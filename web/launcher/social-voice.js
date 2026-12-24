@@ -3,7 +3,7 @@
 // Der Server vermittelt nur den Verbindungsaufbau, und auch den sieht er nicht: Die Vermittlung ist mit dem Raumschluessel
 // verschluesselt und vom Geraet unterschrieben. So kann niemand dazwischen die Pruefsummen der Verbindung austauschen.
 const Voice = (() => {
-  const st = { room: null, muted: false, deaf: false, screen: null, peers: new Map(), speaking: new Set(), local: null, ice: [], level: 0, jam: null, jams: new Map() };
+  const st = { room: null, muted: false, deaf: false, screen: null, cam: null, peers: new Map(), speaking: new Set(), local: null, ice: [], level: 0, jam: null, jams: new Map() };
   let ctx = null, timer = 0;
   const hooks = { change: () => {}, level: () => {} };
   const cfg = () => soc().voice;
@@ -58,7 +58,8 @@ const Voice = (() => {
   const postState = () => netCall('/v1/voice/state', { muted: st.muted || st.deaf, deaf: st.deaf, screen: !!st.screen, jam: !!st.jam }).catch(() => {});
 
   // ---- Verbindungen: jeder mit jedem ----
-  const enqueue = (p, fn) => { p.q = p.q.then(fn).catch(e => console.warn('Sprache', p.id, e.message || e)); return p.q; };
+  // Wer gerade aufgelegt hat, bekommt manchmal noch eine letzte Vermittlung nachgeschickt; der Server lehnt sie ab. Das ist kein Fehler.
+  const enqueue = (p, fn) => { p.q = p.q.then(fn).catch(e => { if (!/nicht_im_raum/.test(e.message || '')) console.warn('Sprache', p.id, e.message || e); }); return p.q; };
   async function sendSig(p, obj) {
     const env = await E2E.encryptSignal(st.room, p.id, obj);
     await netCall('/v1/voice/signal', Object.assign({ room: st.room, to: p.id }, env));
@@ -120,6 +121,44 @@ const Voice = (() => {
     st.jam.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); st.jam = null;
     postState(); changed();
   }
+  // ---- Kamera: ein eigener Bildstrom neben dem Bildschirm. Die Gegenseite erkennt ihn an der vorab gemeldeten Kennung. ----
+  function tuneCam(p) {   // jeder Empfaenger bekommt einen eigenen Strom: je mehr Leute, desto sparsamer
+    if (!p.camSender) return;
+    const n = st.peers.size, par = p.camSender.getParameters();
+    if (!par.encodings || !par.encodings.length) par.encodings = [{}];
+    par.encodings[0].maxBitrate = n <= 2 ? 1800000 : n <= 4 ? 1000000 : 600000; par.encodings[0].maxFramerate = 30;
+    p.camSender.setParameters(par).catch(() => {});
+  }
+  function sendCamTrack(p) {
+    enqueue(p, () => sendSig(p, { cam: { id: st.cam.id } }));   // erst ankuendigen, dann die Spur
+    p.camSender = p.pc.addTrack(st.cam.getVideoTracks()[0], st.cam); tuneCam(p);
+  }
+  async function startCam() {
+    if (!st.room) throw new Error('Tritt zuerst dem Sprachraum bei.');
+    if (st.cam) return true;
+    const v = cfg(), want = id => ({ video: { deviceId: id ? { exact: id } : undefined, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30, max: 30 } }, audio: false });
+    let s = null, err = null;
+    try { s = await navigator.mediaDevices.getUserMedia(want(v.cam)); }
+    catch (e) { err = e; if (v.cam && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) { try { s = await navigator.mediaDevices.getUserMedia(want('')); } catch (e2) { err = e2; } } }   // gemerkte Kamera ist weg: Standard nehmen
+    if (!s) {
+      if (err.name === 'NotAllowedError' && S.camAllowed) throw Object.assign(new Error('Windows gibt die Kamera nicht frei. Schalte in Windows unter Datenschutz und Sicherheit › Kamera den Zugriff für Desktop-Apps ein.'), { camBlocked: true });
+      throw new Error(err.name === 'NotAllowedError' ? 'Die Kamera bleibt aus. Beim nächsten Einschalten fragt Game Hub noch einmal.' : err.name === 'NotFoundError' ? 'Keine Kamera gefunden.' : err.name === 'NotReadableError' ? 'Die Kamera wird gerade von einem anderen Programm benutzt.' : 'Die Kamera lässt sich nicht öffnen (' + err.name + ').');
+    }
+    if (!st.room || st.cam) { s.getTracks().forEach(t => t.stop()); return !!st.cam; }   // inzwischen aufgelegt oder doppelt gedrueckt
+    const t = s.getVideoTracks()[0]; t.contentHint = 'motion'; t.onended = () => stopCam();
+    st.cam = s;
+    for (const p of st.peers.values()) sendCamTrack(p);
+    changed();
+    return true;
+  }
+  function stopCam() {
+    if (!st.cam) return;
+    for (const p of st.peers.values()) { if (p.camSender) { try { p.pc.removeTrack(p.camSender); } catch (e) { } p.camSender = null; } enqueue(p, () => sendSig(p, { camEnd: true })); }
+    st.cam.getTracks().forEach(t => { t.onended = null; t.stop(); }); st.cam = null;
+    changed();
+  }
+  async function reopenCam() { if (!st.cam) return; stopCam(); await startCam(); }   // andere Kamera gewaehlt
+
   function endRemoteJam(p) { const j = st.jams.get(p.id); if (j) { j.audio.srcObject = null; st.jams.delete(p.id); } p.jamId = ''; }
   function setJamVolume(pct) { for (const j of st.jams.values()) j.audio.volume = Math.min(1, pct / 100); }
 
@@ -127,11 +166,12 @@ const Voice = (() => {
     let p = st.peers.get(id);
     if (p) return p;
     const pc = new RTCPeerConnection({ iceServers: st.ice, bundlePolicy: 'max-bundle' });
-    p = { id, pc, polite: net.me.id < id, ignore: false, audio: null, an: null, video: null, state: 'new', q: Promise.resolve(), screenSender: null, retried: false, jamId: '', jamMids: new Set(), jamSender: null };
+    p = { id, pc, polite: net.me.id < id, ignore: false, audio: null, an: null, video: null, state: 'new', q: Promise.resolve(), screenSender: null, retried: false, jamId: '', jamMids: new Set(), jamSender: null, cam: null, camId: '', camSender: null };
     st.peers.set(id, p);
     for (const t of st.local.out.getAudioTracks()) pc.addTrack(t, st.local.out);
     if (st.screen) { p.screenSender = pc.addTrack(st.screen.getVideoTracks()[0], st.screen); tune(p); }
     if (st.jam) sendJamTrack(p);
+    if (st.cam) sendCamTrack(p);
     pc.onnegotiationneeded = () => enqueue(p, async () => { if (pc.signalingState !== 'stable') return; await setLocal(p); await sendSig(p, { d: pc.localDescription }); });
     pc.onicecandidate = e => { if (e.candidate) enqueue(p, () => sendSig(p, { c: e.candidate })); };
     pc.onconnectionstatechange = () => {
@@ -155,6 +195,9 @@ const Voice = (() => {
         a.play().catch(() => {});
         p.audio = a;
         try { p.an = ctx.createAnalyser(); p.an.fftSize = 512; ctx.createMediaStreamSource(s).connect(p.an); } catch (err) { p.an = null; }
+      } else if (p.camId && s.id === p.camId) {
+        p.cam = s;
+        e.track.onended = () => { if (p.cam === s) { p.cam = null; changed(); } };
       } else {
         p.video = s;
         e.track.onmute = e.track.onended = () => { if (p.video === s) { p.video = null; changed(); } };
@@ -172,10 +215,14 @@ const Voice = (() => {
     const inRoom = (net.voice[st.room] || []).some(v => v.user === m.from && v.device === m.dev);
     const r = inRoom && await E2E.decryptSignal(m);
     if (!r || !r.body || !r.verified) { console.warn('Sprache: Vermittlung von', m.from, 'verworfen'); return; }
-    const p = peer(m.from), pc = p.pc, o = r.body;
+    const old = st.peers.get(m.from);
+    if (old && old.dev && old.dev !== m.dev) drop(m.from);   // dasselbe Mitglied ist von einem anderen Geraet neu beigetreten: Die alte Verbindung passt nicht mehr
+    const p = peer(m.from), pc = p.pc, o = r.body; p.dev = m.dev;
     enqueue(p, async () => {
       if (o.jam && typeof o.jam.id === 'string') { p.jamId = o.jam.id; p.jamInfo = o.jam.info && typeof o.jam.info === 'object' ? o.jam.info : {}; const j = st.jams.get(p.id); if (j) j.info = p.jamInfo; changed(); return; }
       if (o.jamEnd) { endRemoteJam(p); changed(); return; }
+      if (o.cam && typeof o.cam.id === 'string') { p.camId = o.cam.id.slice(0, 80); changed(); return; }
+      if (o.camEnd) { p.cam = null; p.camId = ''; changed(); return; }
       if (o.d) {
         const offer = o.d.type === 'offer', clash = offer && pc.signalingState !== 'stable';
         p.ignore = !p.polite && clash;
@@ -191,12 +238,13 @@ const Voice = (() => {
     const list = net.voice[st.room] || [], mine = list.find(v => v.user === net.me.id);
     if (!mine || mine.device !== net.me.device) { cleanup(); changed(); return; }   // nicht mehr im Raum (entfernt, Raum geloescht, anderes eigenes Geraet)
     for (const id of [...st.peers.keys()]) if (!list.some(v => v.user === id)) drop(id);
-    for (const p of st.peers.values()) tune(p);
+    for (const p of st.peers.values()) { tune(p); tuneCam(p); }
   }
   function cleanup() {
     for (const id of [...st.peers.keys()]) drop(id);
     if (st.screen) { st.screen.getTracks().forEach(t => t.stop()); st.screen = null; }
     if (st.jam) { st.jam.stream.getTracks().forEach(t => { t.onended = null; t.stop(); }); st.jam = null; }
+    if (st.cam) { st.cam.getTracks().forEach(t => { t.onended = null; t.stop(); }); st.cam = null; }   // die Kamera laeuft nie ohne Raum weiter
     st.jams.clear();
     closeMic(); clearInterval(timer); timer = 0;
     st.room = null; st.speaking = new Set(); st.level = 0;
@@ -249,10 +297,10 @@ const Voice = (() => {
 
   async function devices() {
     const all = await navigator.mediaDevices.enumerateDevices();
-    return { inputs: all.filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications'), outputs: all.filter(d => d.kind === 'audiooutput' && d.deviceId !== 'communications') };
+    return { inputs: all.filter(d => d.kind === 'audioinput' && d.deviceId !== 'communications'), outputs: all.filter(d => d.kind === 'audiooutput' && d.deviceId !== 'communications'), cams: all.filter(d => d.kind === 'videoinput') };
   }
   // Nach einer unterbrochenen Verbindung zum Server: wieder in den Raum
   async function resume() { const room = st.room; if (!room) return; cleanup(); try { await join(room); } catch (e) { changed(); } }
 
-  return { st, hooks, join, leave, setMuted, setDeaf, setVolume, setOutput, startScreen, shareStream, stopScreen, reopenMic, devices, onSignal, onState, resume, startJam, updateJam, stopJam, setJamVolume, audioContext: () => ctx };
+  return { st, hooks, join, leave, setMuted, setDeaf, setVolume, setOutput, startScreen, shareStream, stopScreen, startCam, stopCam, reopenCam, reopenMic, devices, onSignal, onState, resume, startJam, updateJam, stopJam, setJamVolume, audioContext: () => ctx };
 })();

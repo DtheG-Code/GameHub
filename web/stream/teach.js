@@ -243,7 +243,7 @@ const teach = {
       const cap = makeCap(g.b);
       if (cap) placeCap(cap, 0, 0, 26, 26, 1), cap.style.transform = '';
       return el('div', { class: 'grow' }, this.thumb(g), el('i', { text: '→' }), cap || el('i', { text: '–' }), el('em', { text: g.b === 'NONE' ? 'Ignoriert: wird nicht ersetzt' : HINT_BUTTONS[g.b] + (g.auto ? ', automatisch' : '') + (hintFor(g.b, map) ? '' : ' (nicht belegt)') }),
-        el('button', { text: '✕', title: g.auto && g.b !== 'NONE' ? 'Falsch erkannt: nicht mehr ersetzen' : 'Löschen', onclick: () => this.remove(i) }));
+        el('button', { title: g.auto && g.b !== 'NONE' ? 'Falsch erkannt: nicht mehr ersetzen' : 'Löschen', onclick: () => this.remove(i) }, xIcon()));
     }) : [el('em', { text: 'Noch keine. Zieh im Standbild einen Rahmen um ein Symbol.' })]));
     if (!this.img) return [];
     const dets = list.length ? await detector.runImage(this.img) : [];
