@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src https://steamart.example https://art.example https://net.example https://*.epicgames.com https://*.unrealengine.com https://*.s-microsoft.com data: blob:; media-src blob:; connect-src https://net.example; style-src 'self'; script-src 'self'">
+<title>Game Hub</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-input="mouse" data-page="home">
+
+<div id="splash" aria-hidden="true"><div class="spLogo"></div><div class="spName"><span>G</span><span>a</span><span>m</span><span>e</span><span>&nbsp;</span><span>H</span><span>u</span><span>b</span></div><div class="spBar"><i></i></div></div>
+
+<div id="backdrop" aria-hidden="true">
+  <div class="layer"></div>
+  <div class="layer"></div>
+  <div class="shade"></div>
+</div>
+
+<header id="top">
+  <div class="brand">
+    <svg viewBox="0 0 32 32" aria-hidden="true">
+      <defs><linearGradient id="markFill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffbe5c"/><stop offset="1" stop-color="#ff7054"/></linearGradient></defs>
+      <rect width="32" height="32" rx="8" fill="url(#markFill)"/>
+      <path d="M12.2 8.6v14.8L24.3 16z" fill="#0c0e13"/>
+    </svg>
+    <span>Game Hub</span>
+  </div>
+  <nav id="nav" aria-label="Bereiche"></nav>
+  <label class="search" id="searchBox"><span data-ico="search"></span><input id="q" type="search" placeholder="Spiele suchen" autocomplete="off" spellcheck="false" maxlength="60" aria-label="Spiele suchen"><kbd>Strg F</kbd></label>
+  <div class="sys">
+    <button id="dlState" class="state dl" hidden data-nav title="Laufende Downloads zeigen"></button>
+    <span id="scanState" class="state" hidden><span class="spin"></span>Suche läuft</span>
+    <span id="padState" class="state pad" hidden><span data-ico="pad"></span>Controller</span>
+    <time id="clock"></time>
+    <button id="btnFull" class="icon" data-nav title="Vollbild an oder aus (F11)"><span data-ico="full"></span></button>
+    <button id="btnPower" class="icon" data-nav title="Beenden und Energie"><span data-ico="power"></span></button>
+  </div>
+</header>
+
+<div id="stage">
+  <main id="main" tabindex="-1"></main>
+  <aside id="detail" hidden aria-label="Ausgewähltes Spiel"></aside>
+</div>
+
+<footer id="hints"></footer>
+
+<!-- Nur als Datenhalter: Titel und Anzahl der aktuellen Seite -->
+<span id="pageTitle" hidden></span><span id="pageCount" hidden></span>
+
+<div id="menu" class="menu" hidden role="menu"></div>
+
+<dialog id="ask">
+  <form method="dialog">
+    <h2 id="askTitle"></h2>
+    <p id="askText" class="note"></p>
+    <input id="askInput" maxlength="80" autocomplete="off" spellcheck="false" hidden>
+    <div id="askList" class="pickList" hidden></div>
+    <div class="actions">
+      <button value="cancel" type="button" class="btn" data-close data-nav>Abbrechen</button>
+      <button value="ok" id="askOk" class="btn primary" data-nav>OK</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<!-- Stream-Einstellungen: die Felder fuellt pages.js -->
+<template id="tplStreamBild">
+  <section class="set">
+    <h3>Bildglättung</h3>
+    <p class="lead">Deine Grafikkarte berechnet Zwischenbilder für den Stream der Konsole. Das Bild wirkt flüssiger, die Steuerung reagiert dafür etwas später.</p>
+    <div class="field"><span class="lbl">Ziel-Bildrate</span><div class="seg" id="fps"></div><p id="fpsNote" class="note"></p></div>
+    <div class="field"><span class="lbl">Bei Bildfehlern</span><div class="seg" id="calm"></div><p class="note">Vorsichtig zeigt an unsicheren Stellen das Originalbild statt eines berechneten. Das vermeidet verzerrte Stellen, dort ruckelt es dafür leicht.</p></div>
+    <label class="field"><span class="lbl">Schärfe <output id="sharpOut"></output></span><input id="sharp" type="range" min="0" max="1" step="0.05" data-nav></label>
+    <div class="field"><span class="lbl">Bildformat im Stream</span><div class="seg" id="fit"></div><p id="fitNote" class="note"></p></div>
+    <button id="test" class="btn" data-nav>Mit Testbild ansehen</button>
+  </section>
+</template>
+<template id="tplStreamMaus">
+  <section class="set">
+    <h3>Maus und Tastatur im Stream</h3>
+    <p class="lead">Im Stream werden Maus und Tastatur in Controller-Eingaben umgewandelt. Ein Klick ins Bild fängt die Maus, Esc gibt sie wieder frei.</p>
+    <div class="field"><span class="lbl">Umwandlung</span><div class="seg" id="mouseOn"></div></div>
+    <label class="field"><span class="lbl">Mausempfindlichkeit <output id="sensOut"></output></span><input id="sens" type="range" min="0.1" max="5" step="0.05" data-nav></label>
+    <p class="note">Stell im Spiel die Kamera-Empfindlichkeit möglichst hoch und die Totzone möglichst klein ein. Weitere Regler findest du während des Spielens mit F1.</p>
+    <p class="note">Zeigt ein Spiel Controller-Symbole wie A oder RB, erkennt die App sie von selbst und zeigt im Bild deine Taste. Was sie nicht findet, lernst du im Stream mit F2 nach.</p>
+    <p class="callout">Nutze die Umwandlung nur im Story-Modus. In Online-Spielen wie GTA Online kann sie als Regelverstoß gelten.</p>
+  </section>
+</template>
+<template id="tplStreamTasten">
+  <section class="set">
+    <h3>Tastenbelegung im Stream</h3>
+    <div class="field"><div class="seg" id="profile"></div><p class="note">Die Feststelltaste wechselt im Spiel zwischen beiden Belegungen. Drück sie einmal beim Fahren und einmal nach dem Aussteigen: Danach erkennt die App am Bild selbst, ob du fährst.</p></div>
+    <div id="binds"></div>
+    <button id="resetBinds" class="btn" data-nav>Belegung zurücksetzen</button>
+  </section>
+</template>
+
+<script src="../shared/defaults.js"></script>
+<script src="icons.js"></script>
+<script src="art.js"></script>
+<script src="app.js"></script>
+<script src="pages.js"></script>
+<script src="social-crypto.js"></script>
+<script src="social-voice.js"></script>
+<script src="social-bg.js"></script>
+<script src="friends.js"></script>
+<script src="social-ui.js"></script>
+<script src="social-profile.js"></script>
+<script src="social-jam.js"></script>
+<script src="intro.js"></script>
+<script src="boot.js"></script>
+</body>
+</html>

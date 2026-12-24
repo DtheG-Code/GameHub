@@ -1,0 +1,10 @@
+# Gebautes Programm, persoenliche Daten, Zwischenstaende
+app/
+data/
+lib/
+dist/
+*.alt
+*.alt-*
+*.lnk
+server/data/
+Vorschau.jpg

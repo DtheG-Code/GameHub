@@ -1,0 +1,10 @@
+﻿# Skripte, die das Programm in den Stream laedt, in dieser Reihenfolge.
+shared/defaults.js
+stream/smooth.js
+stream/input.js
+stream/hints.js
+stream/auto.js
+stream/teach.js
+stream/drive.js
+stream/quick.js
+stream/overlay.js
