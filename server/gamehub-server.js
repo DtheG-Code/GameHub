@@ -25,7 +25,7 @@ const TURN_SECRET = process.env.GAMEHUB_TURN_SECRET || '';
 const BLOB_TOTAL = Math.max(16, +(process.env.GAMEHUB_BLOB_MB || 2048)) * 1024 * 1024;
 const BLOB_MAX = 10 * 1024 * 1024, AVATAR_MAX = 10 * 1024 * 1024;
 // Verlauf: Alles bleibt auf der Platte (bis zur Obergrenze je Raum), im Speicher liegen nur die juengsten Nachrichten
-const HISTORY_MEM = 400, HISTORY_STEP = 256, HISTORY_DISK = Math.max(4, +(process.env.GAMEHUB_HISTORY_MB || 64)) * 1024 * 1024;
+const HISTORY_MEM = 400, HISTORY_MEM_BYTES = 1024 * 1024, HISTORY_STEP = 256, HISTORY_STEP_BYTES = 256 * 1024, HISTORY_PAGE_BYTES = 1024 * 1024, HISTORY_DISK = Math.max(4, +(process.env.GAMEHUB_HISTORY_MB || 64)) * 1024 * 1024;
 const VERSION = 3;
 
 // ---- kleine Helfer ----
@@ -57,55 +57,161 @@ function save() { clearTimeout(saveTimer); saveTimer = setTimeout(writeState, 20
 function flush() { clearTimeout(saveTimer); try { writeState(); } catch (e) { console.error(e.message); } }
 
 // ---- Verlauf der Raeume: je Raum eine Datei mit einer Zeile je Nachricht (nur Chiffrat) ----
-// Im Speicher: die juengsten Nachrichten und ein grobes Verzeichnis (jede 256. Zeile mit Nummer und Stelle in der Datei).
-// Aeltere Seiten liest der Server bei Bedarf von der Platte.
+// Im Speicher: die juengsten Nachrichten (begrenzt nach Anzahl und Groesse) und ein grobes Verzeichnis
+// (ein Eintrag je 256 Zeilen oder 256 KB, mit Nummer und Stelle in der Datei). Aeltere Seiten liest der Server bei Bedarf
+// abschnittsweise von der Platte. Keine Stelle hier liest eine ganze Datei in den Speicher: Laden und Verdichten gehen
+// mit zwei festen Puffern von je 1 MB hindurch und legen dabei keine Kopien der Zeilen an.
+// Eine geloeschte Nachricht wird an Ort und Stelle mit Leerzeichen ueberschrieben; solche Zeilen zaehlen nirgends mit
+// und verschwinden beim naechsten Verdichten ganz.
 const history = new Map();
 const roomFile = id => path.join(ROOM_DIR, id + '.jsonl');
+const emptyHistory = () => ({ mem: [], memBytes: 0, index: [], size: 0, count: 0, dead: 0, gapLines: 0, gapBytes: 0 });
+const IO_IN = Buffer.allocUnsafe(1 << 20), IO_OUT = Buffer.allocUnsafe(1 << 20);   // Arbeitspuffer; nichts hier laeuft verschachtelt oder nebenlaeufig
+const parseLine = s => { try { const m = JSON.parse(s); return m && m.id > 0 ? m : null; } catch (e) { return null; } };
+const msgSize = m => (typeof m.ct === 'string' ? m.ct.length : 0) + 300;
+const writeAll = (fd, buf, pos) => { for (let o = 0; o < buf.length;) o += fs.writeSync(fd, buf, o, buf.length - o, pos == null ? null : pos + o); };
+// Verzeichnis: ein neuer Eintrag, sobald seit dem letzten 256 Zeilen oder 256 KB vergangen sind
+const indexDue = h => !h.index.length || h.gapLines >= HISTORY_STEP || h.gapBytes >= HISTORY_STEP_BYTES;
+const indexMark = (h, id, pos) => { h.index.push({ id, pos }); h.gapLines = 0; h.gapBytes = 0; };
+// Schneidet eine Liste vorn ab: Es bleiben die juengsten, hoechstens HISTORY_MEM Stueck und HISTORY_MEM_BYTES (mindestens eines).
+function keepNewest(list, size) {
+  let i = list.length, b = 0;
+  while (i > 0 && (i === list.length || (list.length - i < HISTORY_MEM && b + size(list[i - 1]) <= HISTORY_MEM_BYTES))) b += size(list[--i]);
+  list.splice(0, i); return b;
+}
+// Geht zeilenweise durch eine Datei. fn(zeile, stelle): Die Zeile ist ein Ausschnitt des Lesepuffers und nur waehrend des
+// Aufrufs gueltig. Eine letzte Zeile ohne Zeilenende (abgebrochenes Schreiben) wird nicht gemeldet; cut nennt dann ihre Stelle.
+function eachLine(file, fn) {
+  let fd; try { fd = fs.openSync(file, 'r'); } catch (e) { if (e.code === 'ENOENT') return { size: 0, cut: -1 }; throw e; }
+  let rest = [], off = 0, lineStart = 0;
+  try {
+    for (let n; (n = fs.readSync(fd, IO_IN, 0, IO_IN.length, off)) > 0; off += n) {
+      let start = 0;
+      for (let end; (end = IO_IN.indexOf(10, start)) >= 0 && end < n; start = end + 1) {
+        let line = IO_IN.subarray(start, end);
+        if (rest.length) { rest.push(line); line = Buffer.concat(rest); rest = []; }
+        if (line.length) fn(line, lineStart);
+        lineStart = off + end + 1;
+      }
+      if (start < n) rest.push(Buffer.from(IO_IN.subarray(start, n)));
+    }
+  } finally { fs.closeSync(fd); }
+  return { size: off, cut: rest.length ? lineStart : -1 };
+}
+// Liest einen Abschnitt der Datei und gibt die Nachrichten darin zurueck, jede mit Stelle und Laenge ihrer Zeile.
+// Mit skipFirst gilt die erste Zeile als angeschnitten und wird uebergangen.
+function readSpan(fd, from, to, skipFirst) {
+  const buf = Buffer.allocUnsafe(Math.max(0, to - from)), list = [];
+  if (buf.length) fs.readSync(fd, buf, 0, buf.length, from);
+  let pos = 0; if (skipFirst) { pos = buf.indexOf(10) + 1; if (!pos) return list; }
+  while (pos < buf.length) {
+    let end = buf.indexOf(10, pos); if (end < 0) end = buf.length;
+    if (end > pos && buf[pos] === 123) { const m = parseLine(buf.toString('utf8', pos, end)); if (m) list.push({ m, pos: from + pos, len: end - pos }); }
+    pos = end + 1;
+  }
+  return list;
+}
+// Die juengsten Nachrichten vom Ende der Datei: Das ist der Teil, der im Speicher liegt
+function loadTail(h, file) {
+  h.mem = []; h.memBytes = 0; if (!h.size) return;
+  const from = Math.max(0, h.size - HISTORY_MEM_BYTES - 65536), fd = fs.openSync(file, 'r');
+  try { h.mem = readSpan(fd, from, h.size, from > 0).map(x => x.m); } finally { fs.closeSync(fd); }
+  h.memBytes = keepNewest(h.mem, msgSize);
+}
 function loadHistory(id) {
-  const h = { mem: [], index: [], size: 0, count: 0 };
-  let buf = null;
-  try { buf = fs.readFileSync(roomFile(id)); } catch (e) { if (e.code !== 'ENOENT') console.error('Verlauf ' + id + ': ' + e.message); }
-  if (buf) {
-    const offs = [];
-    for (let pos = 0; pos < buf.length;) { let end = buf.indexOf(10, pos); if (end < 0) end = buf.length; if (end > pos) offs.push([pos, end]); pos = end + 1; }
-    const parse = o => JSON.parse(buf.toString('utf8', o[0], o[1]));
-    try {
-      for (let i = 0; i < offs.length; i += HISTORY_STEP) h.index.push({ id: parse(offs[i]).id, pos: offs[i][0] });
-      h.mem = offs.slice(-HISTORY_MEM).map(parse); h.count = offs.length; h.size = buf.length;
-    } catch (e) { console.error('Verlauf ' + id + ' ist beschaedigt: ' + e.message); }
+  let h = emptyHistory(); const file = roomFile(id);
+  try {
+    const r = eachLine(file, (line, pos) => {
+      if (line[0] !== 123) h.dead += line.length;   // geloeschte Nachricht
+      else { if (indexDue(h)) { const m = parseLine(line.toString('utf8')); if (m) indexMark(h, m.id, pos); } h.count++; }
+      h.gapLines++; h.gapBytes += line.length + 1;
+    });
+    h.size = r.size;
+    if (r.cut >= 0) { fs.truncateSync(file, r.cut); h.size = r.cut; console.error('Verlauf ' + id + ': unvollstaendige letzte Zeile entfernt'); }
+    loadTail(h, file);
+  } catch (e) {
+    console.error('Verlauf ' + id + ' ist nicht lesbar: ' + e.message);
+    h = emptyHistory(); try { h.size = fs.statSync(file).size; } catch (x) { }   // Neues wird hinten angefuegt, Altes bleibt unberuehrt liegen
   }
   history.set(id, h);
 }
 function appendHistory(id, m) {
-  const h = history.get(id), line = JSON.stringify(m) + '\n';
+  const h = history.get(id), line = JSON.stringify(m) + '\n', len = Buffer.byteLength(line);
   fs.appendFileSync(roomFile(id), line, { mode: 0o600 });
-  if (h.count % HISTORY_STEP === 0) h.index.push({ id: m.id, pos: h.size });
-  h.size += Buffer.byteLength(line); h.count++; h.mem.push(m);
-  if (h.mem.length > HISTORY_MEM * 1.5) h.mem.splice(0, h.mem.length - HISTORY_MEM);
-  if (h.size > HISTORY_DISK) rewriteHistory(id, (x, i, n) => i >= Math.ceil(n * 0.2));   // Obergrenze erreicht: das aelteste Fuenftel weicht
+  if (indexDue(h)) indexMark(h, m.id, h.size);
+  h.size += len; h.count++; h.gapLines++; h.gapBytes += len; h.mem.push(m); h.memBytes += msgSize(m);
+  if (h.mem.length > HISTORY_MEM * 1.5 || h.memBytes > HISTORY_MEM_BYTES * 1.5) h.memBytes = keepNewest(h.mem, msgSize);
+  // Obergrenze erreicht: die aeltesten Nachrichten weichen, bis die Datei wieder bei vier Fuenfteln liegt
+  if (h.size > HISTORY_DISK) { try { compactHistory(id, h.size - Math.floor(HISTORY_DISK * 0.8)); } catch (e) { console.error('Verlauf ' + id + ' kuerzen: ' + e.message); } }
 }
-// Datei neu schreiben und nur behalten, was keep sagt (eine Nachricht loeschen, Platz schaffen).
-// Was wegfaellt, ist danach wirklich von der Platte verschwunden, samt seinen Anhaengen.
-function rewriteHistory(id, keep) {
-  let lines = [];
-  try { lines = fs.readFileSync(roomFile(id), 'utf8').split('\n').filter(Boolean); } catch (e) { }
-  const out = [], gone = [];
-  lines.forEach((l, i) => { const m = JSON.parse(l); if (keep(m, i, lines.length)) out.push(l); else gone.push(...(m.blobs || [])); });
-  const tmp = roomFile(id) + '.tmp';
-  fs.writeFileSync(tmp, out.length ? out.join('\n') + '\n' : '', { mode: 0o600 }); fs.renameSync(tmp, roomFile(id));
-  dropBlobs(gone); loadHistory(id);
+// Schreibt die Datei Stueck fuer Stueck neu: ohne die geloeschten Zeilen und ohne die aeltesten Nachrichten im Umfang von dropBytes.
+// Was wegfaellt, nimmt seine Anhaenge mit. Scheitert etwas, bleibt die bisherige Datei unveraendert.
+function compactHistory(id, dropBytes) {
+  const file = roomFile(id), tmp = file + '.tmp', h = emptyHistory(), gone = []; let held = 0, dropped = 0;
+  const out = fs.openSync(tmp, 'w', 0o600);
+  try {
+    eachLine(file, line => {
+      if (line[0] !== 123) return;
+      const len = line.length + 1;
+      if (dropped < dropBytes) {
+        dropped += len;
+        if (line.includes('"blobs"')) { const m = parseLine(line.toString('utf8')); if (m && Array.isArray(m.blobs)) gone.push(...m.blobs.filter(isId)); }
+        return;
+      }
+      if (indexDue(h)) { const m = parseLine(line.toString('utf8')); if (m) indexMark(h, m.id, h.size); }
+      if (held + len > IO_OUT.length) { writeAll(out, IO_OUT.subarray(0, held)); held = 0; }
+      if (len > IO_OUT.length) writeAll(out, Buffer.concat([line, Buffer.from('\n')]));   // uebergrosse Zeile; entsteht im Betrieb nicht
+      else { line.copy(IO_OUT, held); IO_OUT[held + len - 1] = 10; held += len; }
+      h.size += len; h.count++; h.gapLines++; h.gapBytes += len;
+    });
+    if (held) writeAll(out, IO_OUT.subarray(0, held));
+    fs.fsyncSync(out);
+  } catch (e) { try { fs.closeSync(out); } catch (x) { } try { fs.unlinkSync(tmp); } catch (x) { } throw e; }
+  fs.closeSync(out); fs.renameSync(tmp, file);
+  try { loadTail(h, file); } catch (e) { console.error('Verlauf ' + id + ': ' + e.message); }
+  history.set(id, h); dropBlobs(gone);
+}
+const spanEnd = (h, k) => k + 1 < h.index.length ? h.index[k + 1].pos : h.size;
+// Eine Seite: die juengsten der Liste, hoechstens n Stueck und rund 1 MB (mindestens eine)
+function pageOf(list, n, more) {
+  let i = list.length, b = 0;
+  while (i > 0 && list.length - i < n && (i === list.length || b + msgSize(list[i - 1]) <= HISTORY_PAGE_BYTES)) b += msgSize(list[--i]);
+  return { messages: list.slice(i), more: more || i > 0 };
 }
 // Bis zu n Nachrichten vor der Nummer before, aufsteigend
 function readHistory(id, before, n) {
   const h = history.get(id);
   let end = h.mem.length; while (end > 0 && h.mem[end - 1].id >= before) end--;
-  if (h.mem.length === h.count) return { messages: h.mem.slice(Math.max(0, end - n), end), more: end - n > 0 };
-  if (end - n >= 0) return { messages: h.mem.slice(end - n, end), more: true };
+  if (h.mem.length === h.count || !h.index.length) return pageOf(h.mem.slice(0, end), n, false);
+  if (end - n >= 0) return pageOf(h.mem.slice(end - n, end), n, true);
   let k = h.index.length - 1; while (k > 0 && h.index[k].id >= before) k--;
-  const first = Math.max(0, k - 1), from = h.index[first].pos, to = k + 1 < h.index.length ? h.index[k + 1].pos : h.size, buf = Buffer.alloc(to - from), fd = fs.openSync(roomFile(id), 'r');
-  try { fs.readSync(fd, buf, 0, buf.length, from); } finally { fs.closeSync(fd); }
-  const list = buf.toString('utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)).filter(m => m.id < before);
-  return { messages: list.slice(-n), more: first > 0 || list.length > n };
+  // Von dort abschnittsweise rueckwaerts, bis genug beisammen ist (geloeschte Zeilen zaehlen nicht)
+  let list = [], bytes = 0, first = k + 1; const fd = fs.openSync(roomFile(id), 'r');
+  try {
+    while (first > 0 && list.length <= n && bytes <= HISTORY_PAGE_BYTES) {
+      const part = readSpan(fd, h.index[--first].pos, spanEnd(h, first)).map(x => x.m).filter(m => m.id < before);
+      for (const m of part) bytes += msgSize(m);
+      list = part.concat(list);
+    }
+  } finally { fs.closeSync(fd); }
+  return pageOf(list, n, first > 0);
+}
+// Sucht eine Nachricht in der Datei: liefert sie samt Stelle und Laenge ihrer Zeile
+function findMessage(id, msgId) {
+  const h = history.get(id); if (!h.index.length) return null;
+  let k = h.index.length - 1; while (k > 0 && h.index[k].id > msgId) k--;
+  const fd = fs.openSync(roomFile(id), 'r');
+  try { return readSpan(fd, h.index[k].pos, spanEnd(h, k)).find(x => x.m.id === msgId) || null; } finally { fs.closeSync(fd); }
+}
+// Loescht eine Nachricht: Ihre Zeile wird in der Datei mit Leerzeichen ueberschrieben, das Chiffrat ist damit von der Platte.
+// Die Datei wird dafuer nicht neu geschrieben; erst wenn sich viel Geloeschtes angesammelt hat, wird verdichtet.
+function deleteMessage(id, hit) {
+  const h = history.get(id), fd = fs.openSync(roomFile(id), 'r+');
+  try { writeAll(fd, Buffer.alloc(hit.len, 32), hit.pos); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  h.dead += hit.len; h.count--;
+  const i = h.mem.findIndex(m => m.id === hit.m.id); if (i >= 0) { h.memBytes -= msgSize(h.mem[i]); h.mem.splice(i, 1); }
+  dropBlobs(Array.isArray(hit.m.blobs) ? hit.m.blobs.filter(isId) : []);
+  if (h.dead > Math.max(1 << 20, h.size / 4)) { try { compactHistory(id, 0); } catch (e) { console.error('Verlauf ' + id + ' verdichten: ' + e.message); } }
 }
 function dropBlobs(ids) { for (const b of ids || []) if (own(state.blobs, b)) { try { fs.unlinkSync(path.join(BLOB_DIR, b)); } catch (e) { } delete state.blobs[b]; } save(); }
 const blobTotal = () => Object.values(state.blobs).reduce((n, b) => n + b.size, 0);
@@ -211,7 +317,7 @@ function pushRooms() { for (const id of streams.keys()) push([id], 'rooms', room
 function room(id, user) { const r = typeof id === 'string' && own(state.rooms, id) ? state.rooms[id] : null; if (!r || !canSee(r, user.id)) throw new Fail(404, 'raum_unbekannt'); return r; }
 function newRoom(name, kind, by, extra) {
   const r = Object.assign({ id: rand(9), name, topic: '', icon: '', kind, private: false, members: [], epoch: 1, by, created: now() }, extra);
-  state.rooms[r.id] = r; state.keys[r.id] = bare({}); history.set(r.id, { mem: [], index: [], size: 0, count: 0 }); save();
+  state.rooms[r.id] = r; state.keys[r.id] = bare({}); history.set(r.id, emptyHistory()); save();
   return r;
 }
 function removeRoom(id) {
@@ -593,12 +699,13 @@ const routes = {
     return readHistory(r.id, +b.before > 0 ? +b.before : Infinity, Math.min(100, Math.max(1, +b.limit || 50)));
   },
   'POST /v1/room/delete': (req, b) => {
-    const { user } = auth(req), r = room(b.room, user), id = Math.floor(+b.id), m = id > 0 ? readHistory(r.id, id + 1, 1).messages[0] : null;
+    const { user } = auth(req), r = room(b.room, user), id = Math.floor(+b.id);
     limit('del:' + user.id, 30, 60e3);
-    if (!m || m.id !== id) throw new Fail(404, 'unbekannt');
-    if (m.from !== user.id && !can(user, 'messages')) throw new Fail(403, 'nicht_erlaubt');
-    rewriteHistory(r.id, x => x.id !== id);
-    push(audience(r), 'msgdel', { room: r.id, id: +b.id });
+    const hit = id > 0 ? findMessage(r.id, id) : null;
+    if (!hit) throw new Fail(404, 'unbekannt');
+    if (hit.m.from !== user.id && !can(user, 'messages')) throw new Fail(403, 'nicht_erlaubt');
+    deleteMessage(r.id, hit);
+    push(audience(r), 'msgdel', { room: r.id, id });
     return {};
   },
   'POST /v1/room/typing': (req, b) => {
@@ -799,6 +906,7 @@ function stun(type, port) {
   s.bind(port);
 }
 
+for (const f of fs.readdirSync(ROOM_DIR)) if (f.endsWith('.tmp')) { try { fs.unlinkSync(path.join(ROOM_DIR, f)); } catch (e) { } }   // Rest eines abgebrochenen Verdichtens
 for (const id of Object.keys(state.rooms)) loadHistory(id);
 for (const f of fs.readdirSync(BLOB_DIR)) if (!own(state.blobs, f)) { try { fs.unlinkSync(path.join(BLOB_DIR, f)); } catch (e) { } }
 for (const [id, b] of Object.entries(state.blobs)) if (!own(state.rooms, b.room) || !fs.existsSync(path.join(BLOB_DIR, id))) delete state.blobs[id];
