@@ -64,6 +64,10 @@ async function decode(room, m) {
   v.text = typeof b.text === 'string' ? b.text.slice(0, 4000) : '';
   const a = b.att;
   if (a && typeof a === 'object' && /^[A-Za-z0-9_-]{8,64}$/.test(a.id) && /^image\/(png|jpeg|gif|webp)$/.test(a.type)) v.att = { id: a.id, k: String(a.k), iv: String(a.iv), name: String(a.name || '').slice(0, 80), type: a.type, w: Math.min(8192, +a.w || 0), h: Math.min(8192, +a.h || 0) };
+  else if (a && typeof a === 'object' && /^video\/(mp4|webm)$/.test(a.type) && Array.isArray(a.parts) && a.parts.length >= 1 && a.parts.length <= 4) {
+    const part = p => p && typeof p === 'object' && /^[A-Za-z0-9_-]{8,64}$/.test(p.id) ? { id: p.id, k: String(p.k), iv: String(p.iv) } : null, parts = a.parts.map(part);
+    if (parts.every(Boolean)) v.att = { video: true, type: a.type, name: String(a.name || '').slice(0, 80), size: Math.max(0, Math.min(64 * 1048576, +a.size || 0)), dur: Math.max(0, Math.min(86400, +a.dur || 0)), w: Math.min(8192, +a.w || 0), h: Math.min(8192, +a.h || 0), parts, poster: part(a.poster) };
+  }
   return v;
 }
 async function loadRoom(id, older) {
@@ -107,6 +111,97 @@ async function sendImage(file, text) {
     await sendMessage(room, { t: 'text', text: text || '', att: { id, k: enc.k, iv: enc.iv, name: file.name || 'bild', type: file.type, w: dim.w, h: dim.h } }, [id]);
   } catch (e) { toast(e.message); }
   setSending(false);
+}
+// ---- Videos: wie Bilder Ende-zu-Ende verschluesselt. Der Server nimmt je Anhang 10 MB und je Nachricht vier Anhaenge:
+// deshalb geht ein Video in bis zu drei Teilen hinaus, der vierte Platz ist das Vorschaubild. ----
+const VIDEO_PART = 10 * 1024 * 1024 - 1024, VIDEO_MAX = 3 * VIDEO_PART;
+const fmtDur = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60); return (m >= 60 ? Math.floor(m / 60) + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
+const fmtMB = n => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+// Abmessungen, Laenge und ein Vorschaubild. Wirft, wenn dieses Fenster das Video nicht abspielen kann: Dann koennten es die anderen auch nicht.
+function videoInfo(file) {
+  return new Promise((res, rej) => {
+    const u = URL.createObjectURL(file), v = document.createElement('video');
+    let over = false;
+    const done = (f, x) => { if (over) return; over = true; clearTimeout(timer); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(u); f(x); };
+    const timer = setTimeout(() => done(rej, new Error('zeit')), 20000);
+    const grab = () => {
+      const k = Math.min(1, 640 / v.videoWidth), c = mk('canvas', { width: Math.max(2, Math.round(v.videoWidth * k)), height: Math.max(2, Math.round(v.videoHeight * k)) });
+      const info = { w: v.videoWidth, h: v.videoHeight, dur: isFinite(v.duration) ? v.duration : 0 };
+      try { c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.toBlob(b => done(res, Object.assign(info, { poster: b })), 'image/webp', .8); }
+      catch (e) { done(res, Object.assign(info, { poster: null })); }
+    };
+    v.muted = true; v.preload = 'auto'; v.playsInline = true;
+    v.onerror = () => done(rej, new Error('format'));
+    v.onloadeddata = () => {
+      if (!v.videoWidth) return done(rej, new Error('format'));
+      const t = Math.min(1, (isFinite(v.duration) ? v.duration : 0) / 3);
+      if (t > .05) v.currentTime = t; else grab();
+    };
+    v.onseeked = grab;
+    v.src = u;
+  });
+}
+async function sendVideo(file, text) {
+  const room = social.room;
+  if (!/^video\/(mp4|webm)$/.test(file.type)) return toast('Es gehen Videos als MP4 oder WebM.');
+  if (!file.size) return toast('Die Datei ist leer.');
+  if (file.size > VIDEO_MAX) return toast(`Das Video ist zu groß: ${fmtMB(file.size)}. Es gehen höchstens ${Math.floor(VIDEO_MAX / 1048576)} MB.`);
+  if (!E2E.ready(room) && !await E2E.syncRoom(room).catch(() => false)) return toast('Für diesen Raum hat dieses Gerät noch keinen Schlüssel.');
+  setSending(true);
+  try {
+    let info;
+    try { info = await videoInfo(file); } catch (e) { throw new Error('Dieses Video lässt sich in Game Hub nicht abspielen. Am sichersten ist MP4 mit H.264.'); }
+    const made = [];
+    const put = async buf => {
+      const enc = await E2E.encryptFile(buf);
+      const r = await fetch(`${NETFILES}/blob?room=${encodeURIComponent(room)}`, { method: 'PUT', body: enc.data, headers: { 'Content-Type': 'application/octet-stream' } });
+      if (!r.ok) throw new Error({ 413: 'Ein Teil des Videos war dem Server zu groß.', 507: 'Der Speicher für Anhänge auf dem Server ist voll.', 429: 'Zu viele Uploads. Warte einen Moment.' }[r.status] || 'Der Upload hat nicht geklappt.');
+      const id = (await r.json()).id; made.push(id);
+      return { id, k: enc.k, iv: enc.iv };
+    };
+    const n = Math.ceil(file.size / VIDEO_PART), parts = [];
+    for (let i = 0; i < n; i++) {
+      toast(n > 1 ? `Video wird hochgeladen … Teil ${i + 1} von ${n}` : 'Video wird hochgeladen …');
+      parts.push(await put(await file.slice(i * VIDEO_PART, (i + 1) * VIDEO_PART).arrayBuffer()));
+    }
+    const poster = info.poster ? await put(await info.poster.arrayBuffer()) : null;
+    if (await sendMessage(room, { t: 'text', text: text || '', att: { type: file.type, name: file.name || 'video', size: file.size, w: info.w, h: info.h, dur: Math.round(info.dur * 10) / 10, parts, poster } }, made)) toast('Video gesendet.');
+  } catch (e) { toast(e.message); }
+  setSending(false);
+}
+const sendFile = (file, text) => file.type.startsWith('video/') ? sendVideo(file, text) : sendImage(file, text);
+// Ein Video wird erst beim Klick geholt: alle Teile laden, entschluesseln, zusammensetzen
+const videoUrls = new Map();
+function videoUrl(att, progress) {
+  const key = att.parts[0].id;
+  if (!videoUrls.has(key)) videoUrls.set(key, (async () => {
+    const bufs = [];
+    for (let i = 0; i < att.parts.length; i++) {
+      if (progress) progress(i, att.parts.length);
+      const p = att.parts[i], r = await fetch(`${NETFILES}/blob?id=${encodeURIComponent(p.id)}`);
+      if (!r.ok) throw new Error('weg');
+      bufs.push(await E2E.decryptFile(await r.arrayBuffer(), p.k, p.iv));
+    }
+    return URL.createObjectURL(new Blob(bufs, { type: att.type }));
+  })().catch(e => { videoUrls.delete(key); throw e; }));
+  return videoUrls.get(key);
+}
+function videoNode(att) {
+  const ratio = att.w && att.h ? att.w / att.h : 16 / 9, box = mk('div', { className: 'mVid', title: att.name });
+  box.style.aspectRatio = String(Math.max(.5, Math.min(3, ratio)));
+  box.style.width = `min(100%, ${Math.round(Math.min(30, 17 * Math.max(.6, Math.min(1.78, ratio))) * 10) / 10}rem)`;
+  const show = (u, auto) => { box.replaceChildren(mk('video', { src: u, controls: true, autoplay: !!auto, playsInline: true })); box.classList.remove('load'); box.classList.add('on'); };
+  if (videoUrls.has(att.parts[0].id)) { videoUrls.get(att.parts[0].id).then(u => show(u, false), () => {}); return box; }   // schon geladen: nach einem Neuzeichnen nicht noch einmal holen
+  const state = mk('span', { className: 'vState' }), play = mk('button', { className: 'vPlay', type: 'button', title: 'Abspielen' }, ico('play'));
+  box.append(play, mk('span', { className: 'vMeta' }, ico('video'), [att.dur ? fmtDur(att.dur) : null, att.size ? fmtMB(att.size) : null].filter(Boolean).join(' · ') || 'Video'), state);
+  if (att.poster) blobUrl(Object.assign({ type: 'image/webp' }, att.poster)).then(u => { if (!box.classList.contains('on')) box.prepend(mk('img', { src: u, alt: '', draggable: false })); }, () => {});
+  box.onclick = async () => {
+    if (box.classList.contains('load') || box.classList.contains('on') || box.classList.contains('gone')) return;
+    box.classList.add('load');
+    try { show(await videoUrl(att, (i, n) => { state.textContent = n > 1 ? `Lädt … ${i + 1} von ${n}` : 'Lädt …'; }), true); }
+    catch (e) { box.classList.remove('load'); box.classList.add('gone'); box.replaceChildren('Video nicht mehr vorhanden'); }
+  };
+  return box;
 }
 function setSending(on) { const c = document.getElementById('sComposer'); if (c) c.classList.toggle('busy', on); }
 function blobUrl(att) {
@@ -336,7 +431,7 @@ function msgNode(v, prev, reacts) {
     v.state === 'ok' && !v.verified && mk('span', { className: 'warn', title: 'Die Unterschrift passt zu keinem Gerät, das dieser PC von diesem Mitglied kennt.' }, ico('info'), 'nicht bestätigt')));
   if (v.state === 'nokey') body.append(mk('div', { className: 'mText dim', textContent: 'Für diese Nachricht hat dieses Gerät keinen Schlüssel.' }));
   else if (v.state !== 'ok') body.append(mk('div', { className: 'mText dim', textContent: 'Diese Nachricht lässt sich nicht entschlüsseln.' }));
-  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : '') }, SYMBOLS.rich(v.text))); if (v.att) body.append(imageNode(v.att)); }
+  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : '') }, SYMBOLS.rich(v.text))); if (v.att) body.append(v.att.video ? videoNode(v.att) : imageNode(v.att)); }
   body.append(reactRow(v, reacts));
   node.append(cont ? mk('time', { className: 'mSide', textContent: timeOf(v.at) }) : avatar(v.from, 'mAv'), body, acts);
   return node;

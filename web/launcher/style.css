@@ -1236,3 +1236,23 @@ img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .rIcon.emo .sym { width: 1.05rem; height: 1.05rem; }
 .peEmo .sym { width: 1.35rem; height: 1.35rem; }
 .mem .tx .sym, .ppStatus .sym, .meBtn .sym, .pTx .sym { width: 1.05em; height: 1.05em; margin-right: .28em; vertical-align: -.2em; }
+
+/* Videos im Chat: Vorschaubild mit Abspielknopf, Laenge und Groesse; erst der Klick laedt und spielt */
+.mVid { position: relative; display: grid; place-items: center; margin: .4rem 0 .15rem; border-radius: .85rem; overflow: hidden; background: #06080c; max-height: 24rem; cursor: pointer; box-shadow: 0 .4rem 1.2rem rgb(0 0 0 / .3), inset 0 0 0 1px rgb(255 255 255 / .07); transition: transform .18s var(--ease), box-shadow .18s; }
+.mVid:not(.on):not(.gone):hover { transform: translateY(-.1rem); box-shadow: 0 .9rem 2rem rgb(0 0 0 / .4), inset 0 0 0 1px rgb(255 255 255 / .12); }
+.mVid > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transition: transform .5s var(--ease), filter .2s; animation: swap .3s var(--ease) both; }
+.mVid:hover > img { transform: scale(1.03); }
+.mVid::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, rgb(0 0 0 / .6), rgb(0 0 0 / .08) 45%, transparent); pointer-events: none; }
+.mVid .vPlay { position: relative; z-index: 1; display: grid; place-items: center; width: 3.6rem; height: 3.6rem; border-radius: 50%; background: rgb(10 12 16 / .62); backdrop-filter: blur(.6rem); color: #fff; box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22), 0 .6rem 1.6rem rgb(0 0 0 / .4); transition: transform .18s var(--ease), background .15s, color .15s; }
+.mVid:hover .vPlay { transform: scale(1.08); background: var(--pc); color: #14161b; }
+.mVid .vPlay .ico { width: 1.45rem; height: 1.45rem; margin-left: .16rem; }
+.mVid .vMeta { position: absolute; z-index: 1; left: .6rem; bottom: .55rem; display: flex; align-items: center; gap: .4rem; padding: .22rem .65rem .22rem .5rem; border-radius: 2rem; background: rgb(8 10 14 / .62); backdrop-filter: blur(.5rem); font-size: .74rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.mVid .vMeta .ico { width: .85rem; height: .85rem; color: var(--dim); }
+.mVid .vState { position: absolute; z-index: 1; right: .7rem; bottom: .62rem; font-size: .74rem; font-weight: 600; }
+.mVid.load { cursor: progress; }
+.mVid.load > img { filter: brightness(.55); }
+.mVid.load .vPlay { animation: pulse .7s ease-in-out infinite alternate; }
+.mVid.on { cursor: default; background: #000; }
+.mVid.on::after, .mVid.gone::after { display: none; }
+.mVid video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; animation: swap .3s var(--ease) both; }
+.mVid.gone { color: var(--faint); font-size: .8rem; aspect-ratio: auto !important; width: auto !important; padding: .8rem; box-shadow: none; background: rgb(0 0 0 / .3); cursor: default; }

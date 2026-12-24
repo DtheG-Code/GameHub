@@ -72,7 +72,7 @@ function buildSocial() {
   const chat = root.querySelector('.sChat');
   chat.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); chat.classList.add('drop'); } });
   chat.addEventListener('dragleave', e => { if (!chat.contains(e.relatedTarget)) chat.classList.remove('drop'); });
-  chat.addEventListener('drop', e => { e.preventDefault(); chat.classList.remove('drop'); const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/')); if (f) sendImage(f, ''); });
+  chat.addEventListener('drop', e => { e.preventDefault(); chat.classList.remove('drop'); const f = [...e.dataTransfer.files].find(x => x.type.startsWith('image/') || x.type.startsWith('video/')); if (f) sendFile(f, ''); });
   Voice.hooks.change = () => { paintVoiceBar(); paintStage(); paintRooms(); paintMe(); Jam.paint(); };
   Voice.hooks.level = paintTalking;
   root.classList.toggle('noSide', localStorage.getItem('gh-side') === '0');
@@ -200,14 +200,14 @@ function paintComposer() {
   if (el.dataset.room === r.id && el.dataset.ready === state) return;   // Getipptes nicht verlieren
   el.dataset.room = r.id; el.dataset.ready = state; el.classList.remove('has');
   if (!E2E.ready(r.id)) { el.replaceChildren(mk('div', { className: 'cWait' }, ico('lock'), net.waiting ? 'Dieses Gerät muss erst auf deinem anderen PC bestätigt werden.' : 'Dieses Gerät hat den Schlüssel dieses Raums noch nicht. Er kommt automatisch, sobald ein anderes Mitglied online ist.')); return; }
-  const ta = mk('textarea', { rows: 1, maxLength: 4000, placeholder: `Nachricht an ${r.private || r.icon ? '' : '#'}${r.name}`, data: { key: 'fr:chat' } }), file = mk('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
+  const ta = mk('textarea', { rows: 1, maxLength: 4000, placeholder: `Nachricht an ${r.private || r.icon ? '' : '#'}${r.name}`, data: { key: 'fr:chat' } }), file = mk('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm', hidden: true });
   const grow = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 160) + 'px'; el.classList.toggle('has', !!ta.value.trim()); };
   const send = async () => { const t = ta.value.trim(); if (!t) return; ta.value = ''; grow(); el.classList.add('sent'); setTimeout(() => el.classList.remove('sent'), 420); if (!await sendMessage(r.id, { t: 'text', text: t })) { ta.value = t; grow(); } };
   ta.addEventListener('keydown', e => { if (e.code !== 'Escape') e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
   ta.addEventListener('input', () => { grow(); if (Date.now() - typedAt > 4000 && ta.value) { typedAt = Date.now(); netCall('/v1/room/typing', { room: r.id }).catch(() => {}); } });
-  ta.addEventListener('paste', e => { const f = [...e.clipboardData.files].find(x => x.type.startsWith('image/')); if (f) { e.preventDefault(); sendImage(f, ta.value.trim()); ta.value = ''; grow(); } });
-  file.onchange = () => { if (file.files[0]) sendImage(file.files[0], ta.value.trim()).then(() => { ta.value = ''; grow(); }); file.value = ''; };
-  el.replaceChildren(file, mk('button', { className: 'plus', title: 'Bild oder GIF senden', data: { nav: '', key: 'fr:att' }, onclick: () => file.click() }, ico('plus')), ta,
+  ta.addEventListener('paste', e => { const f = [...e.clipboardData.files].find(x => x.type.startsWith('image/') || x.type.startsWith('video/')); if (f) { e.preventDefault(); sendFile(f, ta.value.trim()); ta.value = ''; grow(); } });
+  file.onchange = () => { if (file.files[0]) sendFile(file.files[0], ta.value.trim()).then(() => { ta.value = ''; grow(); }); file.value = ''; };
+  el.replaceChildren(file, mk('button', { className: 'plus', title: 'Bild, GIF oder Video senden', data: { nav: '', key: 'fr:att' }, onclick: () => file.click() }, ico('plus')), ta,
     mk('button', { className: 'icon', title: 'Deine GIFs', onclick: e => gifPop(e.currentTarget) }, mk('b', { className: 'gifT', textContent: 'GIF' })),
     mk('button', { className: 'icon', title: 'Symbole', onclick: e => emojiPop(e.currentTarget, x => { ta.setRangeText(x, ta.selectionStart, ta.selectionEnd, 'end'); ta.focus(); grow(); }) }, ico('smile')),
     mk('button', { className: 'send', title: 'Senden', data: { nav: '', key: 'fr:send' }, onclick: send }, ico('send')));
