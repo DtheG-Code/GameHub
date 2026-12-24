@@ -23,7 +23,7 @@ function logoSvg(uid, cls) {
 // ---- Marke oben links und Startbild ----
 (() => {
   const brand = document.querySelector('.brand');
-  if (brand) { const old = brand.querySelector('svg'); if (old) old.replaceWith(logoSvg('h', 'live')); }
+  if (brand) { const old = brand.querySelector('svg'); if (old) old.replaceWith(logoSvg('h', 'lv')); }
   const sp = document.getElementById('splash');
   if (!sp) return;
   sp.querySelector('.spLogo').append(logoSvg('s', 'draw'));
@@ -42,7 +42,7 @@ function welcome(force) {
   const seg = (list, cur, change) => { const row = mk('div', { className: 'seg' }); row.append(...list.map(([v, t]) => { const b = mk('button', { type: 'button', className: v === cur ? 'on' : '', textContent: t, onclick: () => { for (const x of row.children) x.classList.toggle('on', x === b); change(v); } }); return b; })); return row; };
   const point = (icon, title, text) => mk('div', { className: 'wPoint' }, mk('span', null, ico(icon)), mk('div', null, mk('b', { textContent: title }), mk('p', { textContent: text })));
   const steps = [
-    () => [mk('div', { className: 'wHero' }, logoSvg('w', 'live big')), mk('h2', { textContent: 'Willkommen bei Game Hub' }), mk('p', { className: 'wLead', textContent: 'Alle deine Spiele, deine Xbox und deine Freunde an einem Ort. In einer Minute ist alles eingestellt.' }),
+    () => [mk('div', { className: 'wHero' }, logoSvg('w', 'lv')), mk('h2', { textContent: 'Willkommen bei Game Hub' }), mk('p', { className: 'wLead', textContent: 'Alle deine Spiele, deine Xbox und deine Freunde an einem Ort. In einer Minute ist alles eingestellt.' }),
       point('library', 'Eine Bibliothek für alles', 'Game Hub findet deine Spiele von Steam, Epic, Xbox, Ubisoft, Battle.net und auf allen Laufwerken und startet sie mit einem Klick.'),
       point('console', 'Xbox am PC', 'Spiele von deiner Konsole per Remote Play oder direkt aus der Cloud, mit Bildglättung und auf Wunsch mit Maus und Tastatur.'),
       point('users', 'Freunde auf deinem eigenen Server', 'Räume, Sprache, Bildschirm teilen und gemeinsam Musik hören. Nachrichten sind Ende-zu-Ende verschlüsselt.')],
@@ -58,7 +58,7 @@ function welcome(force) {
     () => [mk('h2', { textContent: 'Xbox und Steuerung' }), mk('p', { className: 'wLead', textContent: 'Unter „Xbox Konsole“ meldest du dich einmal bei Xbox an. Das Kennwort gibst du dort selbst ein; Game Hub sieht es nicht.' }),
       toggle('Maus und Tastatur als Controller', !!S.mouseOn, v => save({ mouseOn: v }), 'Für Konsolenspiele ohne Maus-Unterstützung. Nur im Story-Modus nutzen: In Online-Spielen kann das als Regelverstoß gelten.'),
       point('info', 'Im Stream', 'F1 öffnet das Menü, F2 zeigt die Tasten statt der Controller-Symbole, F3 die Knöpfe für Karte, Handy und Pause.')],
-    () => [mk('div', { className: 'wHero small' }, logoSvg('w2', 'live')), mk('h2', { textContent: 'Fertig' }), mk('p', { className: 'wLead', textContent: 'Alles lässt sich später unter Einstellungen ändern. Viel Spaß!' }),
+    () => [mk('div', { className: 'wHero small' }, logoSvg('w2', 'lv')), mk('h2', { textContent: 'Fertig' }), mk('p', { className: 'wLead', textContent: 'Alles lässt sich später unter Einstellungen ändern. Viel Spaß!' }),
       point('users', 'Freunde einladen', 'Unter „Freunde“ trittst du mit einer Einladung deinem Server bei und lädst andere ein.'),
       point('hotbar', 'Hotbar', 'Eine Leiste über allen Fenstern für Spiele, Programme und Tasten. Einschalten unter „Hotbar“.'),
       point('refresh', 'Updates', 'Game Hub prüft von selbst, ob es eine neue Fassung gibt, und spielt sie auf Wunsch ein.')]];
@@ -84,10 +84,10 @@ function updateWindow() {
   if (!d) { d = mk('dialog', { className: 'sdlg update' }); d.addEventListener('cancel', e => { if (['load', 'check', 'apply'].includes(upd.state)) e.preventDefault(); }); d.addEventListener('close', () => d.remove()); document.body.append(d); d.showModal(); }
   const i = upd.info || {}, busy = ['load', 'check', 'apply', 'restart'].includes(upd.state), order = ['load', 'check', 'apply', 'restart'], at = order.indexOf(upd.state);
   const stepRow = (key, text) => { const n = order.indexOf(key); return mk('div', { className: 'uStep' + (at > n || upd.state === 'done' ? ' done' : at === n ? ' on' : '') }, mk('i', null, ico('check')), mk('span', { textContent: text }), key === 'load' && at === n ? mk('b', { textContent: Math.round(upd.pct) + ' %' }) : null); };
-  d.replaceChildren(mk('div', { className: 'uTop' }, mk('div', { className: 'uLogo' + (busy ? ' busy' : '') }, logoSvg('u', 'live')), mk('div', null, mk('span', { className: 'kick', textContent: upd.state === 'error' ? 'Update fehlgeschlagen' : busy ? 'Update läuft' : 'Update verfügbar' }), mk('h2', { textContent: `Game Hub ${i.version || ''}` }), mk('p', { textContent: upd.state === 'error' ? upd.error : `Du hast ${sys.ver || 'eine ältere Fassung'}. Das Paket ist ${i.size ? fmtSize(i.size) + ' groß' : 'bereit'} und wird vor dem Einspielen an seiner Unterschrift geprüft.` }))),
+  d.replaceChildren(...[mk('div', { className: 'uTop' }, mk('div', { className: 'uLogo' + (busy ? ' busy' : '') }, logoSvg('u', 'lv')), mk('div', null, mk('span', { className: 'kick', textContent: upd.state === 'error' ? 'Update fehlgeschlagen' : busy ? 'Update läuft' : 'Update verfügbar' }), mk('h2', { textContent: `Game Hub ${i.version || ''}` }), mk('p', { textContent: upd.state === 'error' ? upd.error : `${sys.ver && sys.ver !== '0' ? 'Du hast ' + sys.ver : 'Du hast eine eigene Fassung ohne Nummer'}. Das Paket ist ${i.size ? fmtSize(i.size) + ' groß' : 'bereit'} und wird vor dem Einspielen an seiner Unterschrift geprüft.` }))),
     i.notes && !busy ? mk('div', { className: 'uNotes' }, mk('h6', { textContent: 'Was ist neu' }), mk('p', { textContent: i.notes })) : null,
     busy || upd.state === 'error' ? mk('div', { className: 'uSteps' }, mk('div', { className: 'uBar' }, mk('i', { style: `width:${upd.state === 'load' ? upd.pct : at > 0 ? 100 : 0}%` })), stepRow('load', 'Herunterladen'), stepRow('check', 'Unterschrift prüfen'), stepRow('apply', 'Einspielen'), stepRow('restart', 'Neu starten')) : null,
-    mk('div', { className: 'actions' }, !busy && mk('button', { className: 'btn', onclick: () => d.close() }, upd.state === 'error' ? 'Schließen' : 'Später'), !busy && mk('button', { className: 'btn primary', data: { key: 'upd:go' }, onclick: () => { upd.state = 'load'; upd.pct = 0; say('updateApply'); updateWindow(); } }, ico('refresh'), upd.state === 'error' ? 'Noch einmal' : 'Jetzt aktualisieren')));
+    mk('div', { className: 'actions' }, !busy && mk('button', { className: 'btn', onclick: () => d.close() }, upd.state === 'error' ? 'Schließen' : 'Später'), !busy && mk('button', { className: 'btn primary', data: { key: 'upd:go' }, onclick: () => { upd.state = 'load'; upd.pct = 0; say('updateApply'); updateWindow(); } }, ico('refresh'), upd.state === 'error' ? 'Noch einmal' : 'Jetzt aktualisieren'))].filter(Boolean));
 }
 function onUpdate(m) {
   if (m.t === 'found') { upd.info = m.d; upd.state = ''; if (!m.d.quiet || !document.querySelector('dialog[open]')) updateWindow(); }

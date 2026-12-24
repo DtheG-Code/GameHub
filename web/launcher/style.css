@@ -1116,10 +1116,10 @@ img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .logo { display: block; }
 .logo .lRing, .logo .lGlow, .logo .lPlay { transform-origin: 128px 128px; }
 .logo .lNode { transform-box: fill-box; transform-origin: center; }
-.logo.live .lRing { animation: spin 18s linear infinite; }
-.logo.live .lNode { animation: nodePulse 2.4s ease-in-out infinite; }
-.logo.live .lNode:nth-child(3) { animation-delay: .8s; } .logo.live .lNode:nth-child(4) { animation-delay: 1.6s; }
-.logo.live .lGlow { animation: glowPulse 3.2s ease-in-out infinite; }
+.logo.lv .lRing { animation: spin 18s linear infinite; }
+.logo.lv .lNode { animation: nodePulse 2.4s ease-in-out infinite; }
+.logo.lv .lNode:nth-child(3) { animation-delay: .8s; } .logo.lv .lNode:nth-child(4) { animation-delay: 1.6s; }
+.logo.lv .lGlow { animation: glowPulse 3.2s ease-in-out infinite; }
 .brand:hover .logo .lRing { animation-duration: 3.5s; }
 .brand .logo { transition: transform .3s var(--ease); }
 .brand:hover .logo { transform: scale(1.08) rotate(-4deg); }
