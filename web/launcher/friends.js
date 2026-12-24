@@ -417,7 +417,7 @@ function paintLobby() {
 // ---- Sprache und Bildschirm ----
 async function joinVoice(id) {
   try { await Voice.join(id); beep('join'); if (social.room !== id) openRoom(id); }
-  catch (e) { toast(e.message); }
+  catch (e) { if (e.micBlocked) micBlocked(); else toast(e.message); }
 }
 function toggleMute() { Voice.setMuted(!Voice.st.muted); beep(Voice.st.muted ? 'mute' : 'unmute'); }
 function paintVoiceBar() {

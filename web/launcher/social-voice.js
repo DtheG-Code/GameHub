@@ -16,7 +16,8 @@ const Voice = (() => {
     try { raw = await navigator.mediaDevices.getUserMedia(want(v.input)); }
     catch (e) {
       if (v.input && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) raw = await navigator.mediaDevices.getUserMedia(want(''));   // gemerktes Mikrofon ist weg: Standard nehmen
-      else throw new Error(e.name === 'NotAllowedError' ? 'Windows oder Game Hub lässt das Mikrofon nicht zu. Prüf in Windows unter Datenschutz, ob Desktop-Apps das Mikrofon nutzen dürfen.' : e.name === 'NotFoundError' ? 'Kein Mikrofon gefunden.' : 'Das Mikrofon lässt sich nicht öffnen (' + e.name + ').');
+      else if (e.name === 'NotAllowedError' && S.micAllowed) throw Object.assign(new Error('Windows gibt das Mikrofon nicht frei. Schalte in Windows unter Datenschutz und Sicherheit › Mikrofon den Zugriff für Desktop-Apps ein.'), { micBlocked: true });
+      else throw new Error(e.name === 'NotAllowedError' ? 'Ohne das Mikrofon geht der Sprachchat nicht. Beim nächsten Beitreten fragt Game Hub noch einmal.' : e.name === 'NotFoundError' ? 'Kein Mikrofon gefunden.' : 'Das Mikrofon lässt sich nicht öffnen (' + e.name + ').');
     }
     ctx = ctx || new AudioContext();
     if (ctx.state === 'suspended') await ctx.resume();

@@ -59,7 +59,7 @@ namespace GameHub
     class Options
     {
         public int DebugPort;
-        public bool Windowed, TestPage, ScanOnly, Fast, Tray, OnlyManual, FakeMedia;
+        public bool Windowed, TestPage, ScanOnly, Fast, Tray, OnlyManual, FakeMedia, FakeDevice;
         public int WaitPid;
         public string UpdateApi;
         public string ScanOutput, DataDir;
@@ -76,6 +76,7 @@ namespace GameHub
                 else if (a == "--fast") o.Fast = true;
                 else if (a == "--only-manual") o.OnlyManual = true;   // fuer Tests: nichts auf dem PC suchen
             else if (a == "--fake-media") o.FakeMedia = true;     // fuer Tests: Pruefton statt Mikrofon
+            else if (a == "--fake-device") o.FakeDevice = true;   // fuer Tests: Pruefton, aber mit der echten Abfrage der Freigabe
             else if (a.StartsWith("--wait-pid=")) int.TryParse(a.Substring(11), out o.WaitPid);   // nach einem Update: warten, bis die alte Sitzung beendet ist
             else if (a.StartsWith("--update-api=")) o.UpdateApi = a.Substring(13);                // fuer Tests: andere Adresse fuer die Update-Auskunft
                 else if (a.StartsWith("--data=")) o.DataDir = a.Substring(7);
@@ -164,6 +165,9 @@ namespace GameHub
     class MainForm : Form
     {
         const string LauncherOrigin = "https://launcher.example/launcher/";
+        const string LauncherHost = "launcher.example";
+        // Anfragen nach dem Mikrofon, die auf die einmalige Zustimmung in der Oberflaeche warten
+        readonly List<KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>> micWait = new List<KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>>();
         const string TestOrigin = "https://test.example/";
         const string RemotePlayUrl = "https://www.xbox.com/de-DE/remoteplay";
         const string CloudUrl = "https://www.xbox.com/de-DE/play";
@@ -354,6 +358,7 @@ namespace GameHub
             // Zwei Grafikchips im System: Browser-Engine und Bildglaettung sollen beide auf der RTX laufen.
             var browserArgs = "--force-high-performance-gpu --autoplay-policy=no-user-gesture-required";
             if (opt.FakeMedia) browserArgs += " --use-fake-device-for-media-stream --use-fake-ui-for-media-stream";
+            else if (opt.FakeDevice) browserArgs += " --use-fake-device-for-media-stream";
             if (opt.DebugPort > 0) browserArgs += " --remote-debugging-port=" + opt.DebugPort + " --remote-debugging-address=127.0.0.1";
             env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(Paths.Data, "browser"),
                 new CoreWebView2EnvironmentOptions(browserArgs));
@@ -370,11 +375,21 @@ namespace GameHub
             if (steamArt != null) w.SetVirtualHostNameToFolderMapping("steamart.example", steamArt, CoreWebView2HostResourceAccessKind.DenyCors);
             w.NavigationStarting += (s, e) => { if (!e.Uri.StartsWith(LauncherOrigin)) e.Cancel = true; };
             w.WebMessageReceived += OnLauncherMessage;
-            // Mikrofon darf nur die eigene Oberflaeche nutzen (Sprachchat). Alles andere bleibt verweigert.
+            // Mikrofon darf nur die eigene Oberflaeche nutzen (Sprachchat), und erst nach einer einmaligen Zustimmung dort.
+            // Die Anfrage nennt nur die Herkunft (https://launcher.example/), nicht die Seite: deshalb nach dem Rechnernamen vergleichen.
             w.PermissionRequested += (s, e) =>
             {
-                e.State = e.Uri.StartsWith(LauncherOrigin) && e.PermissionKind == CoreWebView2PermissionKind.Microphone ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+                e.SavesInProfile = false;   // nichts im Browser-Profil merken: eine dort gespeicherte Ablehnung liesse sich in der Oberflaeche nicht aufheben
+                Uri u;
+                var own = Uri.TryCreate(e.Uri, UriKind.Absolute, out u) && u.Scheme == "https" && u.Host == LauncherHost;
+                if (!own || e.PermissionKind != CoreWebView2PermissionKind.Microphone) { e.State = CoreWebView2PermissionState.Deny; return; }
+                if (Flag(ReadSettings() as Dict, "micAllowed", false)) { e.State = CoreWebView2PermissionState.Allow; return; }
+                micWait.Add(new KeyValuePair<CoreWebView2PermissionRequestedEventArgs, CoreWebView2Deferral>(e, e.GetDeferral()));
+                if (micWait.Count == 1) Send(launcher, "micAsk", null);
             };
+            // Aeltere Fassungen haben das Mikrofon wegen eines falschen Adressvergleichs abgelehnt und das im Profil gespeichert: zuruecksetzen.
+            try { await w.Profile.SetPermissionStateAsync(CoreWebView2PermissionKind.Microphone, "https://" + LauncherHost, CoreWebView2PermissionState.Default); }
+            catch (Exception ex) { Log("Mikrofon-Freigabe zuruecksetzen: " + ex.Message); }
             // Dateien vom eigenen Server (verschluesselte Anhaenge, Profilbilder) laufen ueber das Programm und dessen gesicherte Verbindung
             w.AddWebResourceRequestedFilter(NetOrigin + "*", CoreWebView2WebResourceContext.All);
             w.WebResourceRequested += OnNetResource;
@@ -601,6 +616,15 @@ namespace GameHub
                     case "openStore": { var g = games.Find(x => x.id == id) ?? owned.Find(x => x.id == id); if (g != null && g.store != null && (g.store.StartsWith("https://") || g.store.StartsWith("ms-windows-store://"))) Process.Start(new ProcessStartInfo(g.store) { UseShellExecute = true }); break; }
                     case "shortcut": DesktopShortcut(id); break;
                     case "openData": Process.Start("explorer.exe", "\"" + Paths.Data + "\""); break;
+                    case "openMicPrivacy": Process.Start(new ProcessStartInfo("ms-settings:privacy-microphone") { UseShellExecute = true }); break;
+                    case "micAnswer":
+                        {
+                            var ok = Flag(m, "ok", false);
+                            if (ok) SaveSettings(new Dict { { "micAllowed", true } });
+                            foreach (var a in micWait) { try { a.Key.State = ok ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny; a.Value.Complete(); } catch (Exception) { } }
+                            micWait.Clear();
+                            break;
+                        }
                     case "autostart": SetAutostart(Flag(m, "on", false)); SendSystem(); break;
                     case "covers": await FetchCovers(false); break;
                     case "power": Power(Str(m, "what")); break;

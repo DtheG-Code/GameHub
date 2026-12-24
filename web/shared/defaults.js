@@ -25,6 +25,7 @@ const XPC_DEFAULTS = {
   gamePass: false,          // Katalog des PC Game Pass als installierbare Xbox-Spiele einblenden
   hotkeyHub: 'Ctrl+Alt+G',  // Game Hub zeigen oder weglegen, gilt ueberall in Windows
   hotkeyBar: 'Ctrl+Alt+H',  // Hotbar ein- und ausblenden
+  micAllowed: false,        // einmal in Game Hub erlaubt: Mikrofon fuer den Sprachchat
   autoUpdate: true,         // kurz nach dem Start und alle sechs Stunden bei GitHub nach einer neuen Fassung fragen
   welcomed: false,          // Willkommen beim ersten Start schon gezeigt
   autoCovers: true,         // fehlende Titelbilder von selbst im Netz suchen (sendet die Namen dieser Spiele)

@@ -397,6 +397,16 @@ function ask(o) {
 }
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 
+// ---- Mikrofon: einmalige Zustimmung. Das Programm fragt hier nach, sobald der Sprachchat das Mikrofon zum ersten Mal oeffnen will. ----
+async function micAsk() {
+  const ok = !!await ask({ title: 'Mikrofon für den Sprachchat erlauben?', text: 'Game Hub nutzt dein Mikrofon nur, solange du in einem Sprachraum bist. Dein Ton geht verschlüsselt direkt an die anderen im Raum. Du wirst nur dieses eine Mal gefragt; zurücknehmen kannst du es unter Einstellungen › Info.', ok: 'Erlauben' });
+  if (ok) S = Object.assign({}, S, { micAllowed: true });
+  say('micAnswer', { ok });
+}
+function micBlocked() {   // Game Hub darf, aber Windows gibt das Mikrofon nicht frei
+  ask({ title: 'Windows gibt das Mikrofon nicht frei', text: 'In Game Hub ist das Mikrofon erlaubt, aber Windows blockiert es. Schalte unter Datenschutz und Sicherheit › Mikrofon den Zugriff ein, auch den Punkt „Desktop-Apps den Zugriff auf das Mikrofon erlauben“.', ok: 'Windows-Einstellung öffnen' }).then(v => { if (v) say('openMicPrivacy'); });
+}
+
 // ---- Seitenleiste, Kopf und Seitenwechsel ----
 
 function go(page, filter, value) {
@@ -652,6 +662,7 @@ if (host) host.addEventListener('message', e => {
     refresh();
   }
   else if (type === 'net') onNet(data);
+  else if (type === 'micAsk') micAsk();
   else if (type === 'owned') { const sig = JSON.stringify(data || []); if (sig === ownedSig) return; ownedSig = sig; owned = data || []; refresh(); }
   else if (type === 'downloads') {
     const was = downloads.map(d => d.id).join(), now = (data || []).map(d => d.id).join();
