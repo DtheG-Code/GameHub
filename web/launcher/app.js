@@ -33,7 +33,13 @@ function saveUi(patch) { save({ ui: Object.assign(ui(), patch) }); render(); }
 function saveBar(patch) { save({ hotbar: Object.assign(bar(), patch) }); render(); }
 
 let toastTimer = 0;
-function toast(t) { $('toast').textContent = t; $('toast').classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').classList.remove('on'), 4200); }
+// Die Meldung wird jedes Mal neu in die oberste Ebene gelegt, damit sie auch ueber einem offenen Dialog zu sehen ist
+function toast(t) {
+  const el = $('toast'); el.textContent = t;
+  if (el.showPopover) { try { if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } catch (e) { } void el.offsetWidth; }
+  el.classList.add('on'); clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.classList.remove('on'); setTimeout(() => { if (!el.classList.contains('on') && el.hidePopover) { try { el.hidePopover(); } catch (e) { } } }, 320); }, 4200);
+}
 
 // ---- Angaben zu einem Spiel ----
 

@@ -53,7 +53,7 @@ body[data-page=storage], body[data-page=hotbar], body[data-page=settings] { --di
 /* ---- Kopfzeile ---- */
 #top { position: relative; z-index: 3; display: flex; align-items: center; gap: 1.2rem; padding: .9rem var(--pad) .6rem; }
 .brand { display: flex; align-items: center; gap: .7rem; font: 600 1.15rem var(--display); letter-spacing: .02em; margin-right: .6rem; white-space: nowrap; }
-.brand svg { width: 1.9rem; height: 1.9rem; filter: drop-shadow(0 .2rem .8rem rgb(255 140 80 / .35)); }
+.brand svg { width: 2.7rem; height: 2.7rem; flex: none; filter: drop-shadow(0 .25rem .9rem rgb(255 140 80 / .3)); }
 #nav { display: flex; gap: .2rem; flex: 1 1 auto; min-width: 0; overflow: hidden; }
 .navItem { display: inline-flex; align-items: center; gap: .5rem; padding: .5rem 1rem; border-radius: 2rem; color: var(--dim); font-size: .92rem; white-space: nowrap; transition: background .15s, color .15s; }
 .navItem .ico { width: 1.05rem; height: 1.05rem; }
@@ -292,7 +292,7 @@ dialog .actions { display: flex; justify-content: flex-end; gap: .6rem; margin-t
 .pickList img { width: 1.7rem; height: 2.3rem; object-fit: cover; border-radius: .25rem; background: #151920; flex: none; }
 .pickList small { margin-left: auto; color: var(--faint); }
 .note { color: var(--dim); font-size: .88rem; line-height: 1.5; }
-#toast { position: fixed; z-index: 60; left: 50%; bottom: 4.5rem; transform: translate(-50%, .8rem); max-width: 80vw; padding: .75rem 1.3rem; border-radius: 2rem; background: rgb(22 26 34 / .94); backdrop-filter: blur(1.4rem); box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .12); opacity: 0; transition: opacity .25s, transform .25s var(--ease); pointer-events: none; }
+#toast { position: fixed; z-index: 60; inset: auto auto 4.5rem 50%; margin: 0; border: 0; color: inherit; overflow: visible; transform: translate(-50%, .8rem); max-width: 80vw; padding: .75rem 1.3rem; border-radius: 2rem; background: rgb(22 26 34 / .94); backdrop-filter: blur(1.4rem); box-shadow: 0 .8rem 2.4rem rgb(0 0 0 / .5), inset 0 0 0 1px rgb(255 255 255 / .12); opacity: 0; transition: opacity .25s, transform .25s var(--ease); pointer-events: none; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
 /* ---- Einstellungen, Speicher, Hotbar ---- */
@@ -566,7 +566,7 @@ body:not([data-page=friends]) #socialBg { display: none; }
 .avatar.xl { width: 5.2rem; height: 5.2rem; font-size: 2.1rem; }
 img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .av { position: relative; display: inline-grid; flex: none; }
-.av .st { position: absolute; right: -.1rem; bottom: -.1rem; width: .82rem; height: .82rem; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 .2rem #10131a; }
+.av .st { position: absolute; z-index: 2; right: -.1rem; bottom: -.1rem; width: .82rem; height: .82rem; border-radius: 50%; background: var(--faint); box-shadow: 0 0 0 .2rem #10131a; }
 .av .st.on { background: var(--console); }
 .av .st.play { background: var(--console); animation: stPulse 2s ease-out infinite; }
 .av .st.off { background: #10131a; box-shadow: 0 0 0 .2rem #10131a, inset 0 0 0 .16rem var(--faint); }

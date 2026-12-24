@@ -237,7 +237,8 @@ namespace GameHub
         public MainForm(Options o, string key)
         {
             opt = o;
-            Text = "Game Hub";
+            Text = opt.DebugPort > 0 ? "Game Hub (Testfenster)" : "Game Hub";
+            if (opt.DebugPort > 0) ShowInTaskbar = false;   // ein Testfenster soll sich nicht an die Taskleiste heften lassen
             BackColor = Color.FromArgb(10, 12, 16);
             KeyPreview = true;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }

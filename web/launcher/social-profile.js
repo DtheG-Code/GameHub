@@ -119,11 +119,24 @@ function profileDialog() {
       cls === 'tDeco' ? mk('span', { className: 'deco ' + (v ? 'deco-' + v : '') }, mk('span', { className: 'avatar', style: 'background:linear-gradient(135deg,#5b6b8c,#2b3346)' })) : mk('i', { className: v ? 'fx fx-' + v : '' }), mk('small', { textContent: t })); return b; })); return row; };
     const up = (path, label, size, removePath, has) => {
       const file = mk('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp', hidden: true });
-      file.onchange = async () => { try { const b = await avatarFile(file.files[0], size), r = await fetch(NETFILES + path, { method: 'PUT', body: b, headers: { 'Content-Type': b.type } }); if (!r.ok) throw new Error(r.status === 413 ? 'Die Datei ist zu groß (höchstens 10 MB).' : r.status === 404 ? 'Das kann der Server noch nicht. Er braucht die neue Fassung.' : 'Das Bild wurde nicht angenommen.'); toast('Gespeichert.'); close(); setTimeout(profileDialog, 500); } catch (e) { toast(e.message); } file.value = ''; };
-      return mk('div', { className: 'srow' }, file, mk('button', { className: 'btn', onclick: () => file.click() }, ico('image'), label), has && mk('button', { className: 'btn', onclick: () => netTry(removePath, {}, () => { close(); setTimeout(profileDialog, 400); }) }, 'Entfernen'));
+      const old = 'Dein Server läuft noch mit der älteren Fassung und nimmt Bilder nur bis 500 KB an. Mit Server-Fassung 3 sind es 10 MB.';
+      const pick = mk('button', { className: 'btn', onclick: () => file.click() }, ico('image'), label);
+      file.onchange = async () => {
+        const f = file.files[0]; if (!f) return;
+        try {
+          const b = await avatarFile(f, size);
+          if (!v3() && b.size > 500 * 1024) throw new Error(old);
+          pick.disabled = true; toast('Wird hochgeladen …');
+          const r = await fetch(NETFILES + path, { method: 'PUT', body: b, headers: { 'Content-Type': b.type } });
+          if (!r.ok) throw new Error(r.status === 413 ? (v3() ? 'Die Datei ist zu groß (höchstens 10 MB).' : old) : r.status === 404 ? 'Das kann der Server noch nicht. Er braucht die neue Fassung.' : r.status === 429 ? 'Zu viele Versuche. Bitte in ein paar Minuten noch einmal.' : r.status >= 500 ? 'Der Server hat nicht geantwortet. Bitte noch einmal versuchen.' : 'Das Bild wurde nicht angenommen.');
+          toast('Gespeichert.'); close(); setTimeout(profileDialog, 500);
+        } catch (e) { toast(e.message || 'Das Bild ließ sich nicht lesen.'); }
+        pick.disabled = false; file.value = '';
+      };
+      return mk('div', { className: 'srow' }, file, pick, has && mk('button', { className: 'btn', onclick: () => netTry(removePath, {}, () => { close(); setTimeout(profileDialog, 400); }) }, 'Entfernen'));
     };
     const emo = mk('button', { type: 'button', className: 'btn peEmo', title: 'Emoji vor dem Status', textContent: d.emoji || '🙂', onclick: e => emojiPop(e.currentTarget, x => { d.emoji = x; emo.textContent = x; paint(); }) });
-    form.append(field('Profilbild', up('/avatar', 'Bild oder GIF wählen', null, '/v1/avatar/remove', !!me.av), 'Auch animiert, bis 10 MB.'),
+    form.append(...[field('Profilbild', up('/avatar', 'Bild oder GIF wählen', null, '/v1/avatar/remove', !!me.av), v3() ? 'Auch animiert, bis 10 MB.' : 'Auch animiert. Dein Server nimmt in seiner jetzigen Fassung bis 500 KB an, mit Fassung 3 sind es 10 MB.'),
       v3() && field('Banner', up('/banner', 'Bild oder GIF wählen', [960, 340], '/v1/banner/remove', !!me.bn), 'Liegt oben in deiner Profilkarte. Auch animiert, bis 10 MB.'),
       field('Name', text('name', 24)), v3() && field('Pronomen', text('pron', 24, 'zum Beispiel er/ihm')),
       field('Status', mk('div', { className: 'peStatus' }, v3() ? emo : null, text('status', 80, 'Zum Beispiel: heute ab 20 Uhr da'))), field('Über mich', text('about', 200, 'Ein Satz über dich')),
@@ -133,7 +146,7 @@ function profileDialog() {
       mk('p', { className: 'hint', textContent: 'Dein Profil sehen alle Mitglieder. Es liegt unverschlüsselt auf deinem Server, anders als Nachrichten und Bilder im Chat.' }),
       mk('div', { className: 'actions' }, mk('button', { className: 'btn', onclick: close }, 'Abbrechen'), mk('button', { className: 'btn primary', data: { key: 'fr:psave' }, onclick: async () => {
         try { if ((d.name || '').trim() !== me.name) { await netCall('/v1/me', { name: d.name }); say('netState'); } await netCall('/v1/profile', { status: d.status || '', about: d.about || '', color: d.color || '', c2: d.c2 || '', deco: d.deco || '', effect: d.effect || '', emoji: d.emoji || '', pron: d.pron || '' }); close(); } catch (e) { toast(e.message); }
-      } }, 'Speichern')));
+      } }, 'Speichern'))].filter(Boolean));
     body.append(mk('div', { className: 'peGrid' }, form, preview));
     paint();
   }, { cls: 'profile big' });
