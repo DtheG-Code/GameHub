@@ -62,8 +62,14 @@ if (-not $ec.VerifyHash($hash, $sig)) { throw 'Die eigene Unterschrift liess sic
 [IO.File]::WriteAllText("$zip.sig", [Convert]::ToBase64String($sig))
 Write-Output ("Paket: {0} ({1:N1} MB), Fassung {2}, unterschrieben." -f $zip, ((Get-Item $zip).Length / 1MB), $Version)
 
+# Installationsprogramm zum Weitergeben: eine einzelne Datei, in der dasselbe unterschriebene Paket steckt
+$setup = Join-Path $dist 'GameHub-Setup.exe'
+Remove-Item $setup -Force -ErrorAction SilentlyContinue
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'setup\build-setup.ps1') -Zip $zip -Out $setup
+if (-not (Test-Path $setup)) { throw 'Der Bau hat kein Installationsprogramm ergeben.' }
+
 if ($NoPublish) { Write-Output 'Nicht veroeffentlicht (-NoPublish).'; exit 0 }
 if (-not $Notes) { $Notes = "Game Hub $Version" }
-& gh release create "v$Version" $zip "$zip.sig" --repo $repo --title "Game Hub $Version" --notes $Notes
+& gh release create "v$Version" $zip "$zip.sig" $setup --repo $repo --title "Game Hub $Version" --notes $Notes
 if ($LASTEXITCODE -ne 0) { throw 'Das Veroeffentlichen bei GitHub hat nicht geklappt.' }
 Write-Output "Veroeffentlicht: https://github.com/$repo/releases/tag/v$Version"

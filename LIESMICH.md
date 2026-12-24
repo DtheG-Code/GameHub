@@ -2,6 +2,16 @@
 
 Eine Oberfläche für alle deine PC-Spiele und deine Xbox Series X. PC-Spiele starten direkt auf der Grafikkarte. Konsolenspiele kommen per Remote Play, dazu gibt es eigene Bildglättung und eine Maus- und Tastatursteuerung.
 
+## Installieren
+
+Lade **[GameHub-Setup.exe](https://github.com/DtheG-Code/GameHub/releases/latest/download/GameHub-Setup.exe)** und starte die Datei. Game Hub wird nur für dich installiert, ohne Administratorrechte, nach `%LOCALAPPDATA%\Programs\Game Hub` (änderbar), mit Eintrag im Startmenü und auf Wunsch auf dem Desktop und im Autostart. Danach hält es sich über die eingebauten Updates selbst aktuell.
+
+- **Warnung von Windows:** Die Setup-Datei trägt kein gekauftes Herausgeber-Zertifikat. Windows zeigt deshalb beim ersten Start „Der Computer wurde durch Windows geschützt“. Mit „Weitere Informationen“ → „Trotzdem ausführen“ geht es weiter.
+- **Voraussetzungen:** Windows 10 oder 11 (64 Bit) und die WebView2-Laufzeit von Microsoft. Unter Windows 11 ist sie dabei; fehlt sie, sagt das Setup es am Ende und führt zum Download bei Microsoft.
+- **Was drin ist:** nur das Programm. Keine Einstellungen, keine Spieleliste, keine Serveradresse und kein Konto. Wer mit dir spielen will, braucht zusätzlich eine Einladung von deinem Server (siehe „Freunde“).
+- **Entfernen:** in Windows unter „Installierte Apps“ → Game Hub → Deinstallieren. Deine Daten bleiben liegen, außer du kreuzt „Auch meine Daten löschen“ an; dann verschwinden auch die Anmeldungen und der Geräteschlüssel für den Freunde-Server.
+- **Ohne Fenster:** `GameHub-Setup.exe /S` installiert still (`/D=Ordner`, `--desktop`, `--autostart`), `Uninstall.exe --uninstall /S` entfernt still (`--purge` löscht auch die Daten).
+
 ## Bibliothek
 
 Game Hub findet deine Spiele selbst, auf allen Laufwerken:
@@ -142,7 +152,7 @@ Game Hub fragt kurz nach dem Start und dann alle sechs Stunden bei GitHub nach e
 
 Ein Paket wird nur angenommen, wenn seine Unterschrift zum im Programm eingebauten öffentlichen Schlüssel passt. Der geheime Schlüssel liegt nur auf dem PC des Herausgebers im Schlüsselspeicher von Windows. Selbst wer das GitHub-Konto übernimmt, kann so kein fremdes Programm unterschieben.
 
-Eine neue Fassung veröffentlichen: `.\release.ps1 -Notes "Was neu ist"`. Das Skript baut, packt, unterschreibt und legt die Veröffentlichung bei GitHub an.
+Eine neue Fassung veröffentlichen: `.\release.ps1 -Notes "Was neu ist"`. Das Skript baut, packt, unterschreibt und legt die Veröffentlichung bei GitHub an. Es baut dabei auch `GameHub-Setup.exe` (Quelltext in `setup\`), in der dasselbe unterschriebene Paket steckt, und hängt sie an die Veröffentlichung.
 
 ## Fenster, Infobereich und Tastenkürzel
 
