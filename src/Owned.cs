@@ -165,10 +165,17 @@ namespace GameHub
             try
             {
                 var file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Catalog\catcache.bin");
-                if (!File.Exists(file)) return res;
-                var arr = Json.DeserializeObject(Encoding.UTF8.GetString(Convert.FromBase64String(File.ReadAllText(file)))) as object[];
-                if (arr == null) return res;
-                foreach (var it in arr.OfType<Dict>())
+                IEnumerable<Dict> arr = null;
+                if (File.Exists(file)) { var old = Json.DeserializeObject(Encoding.UTF8.GetString(Convert.FromBase64String(File.ReadAllText(file)))) as object[]; if (old != null) arr = old.OfType<Dict>(); }
+                if (arr == null)
+                {
+                    // Neuer Launcher: Der Katalog nennt Namen und Bilder, die Bibliothek des Kontos sagt, was davon dir gehoert
+                    var cat = EpicV2.Catalog();
+                    if (cat.Count == 0) return res;
+                    var mine = EpicV2.OwnedItems();
+                    arr = cat.Where(kv => mine == null || mine.Contains(kv.Key)).Select(kv => kv.Value).ToList();
+                }
+                foreach (var it in arr)
                 {
                     var cats = Items(it, "categories").OfType<Dict>().Select(c => c.ContainsKey("path") ? c["path"] as string : null).ToList();
                     if (!cats.Contains("games") || !cats.Contains("applications")) continue;
@@ -395,6 +402,23 @@ namespace GameHub
                     }
             }
             catch (Exception) { }
+            try
+            {
+                // Neuer Epic-Launcher: unfertige Installation plus erwartete Groesse aus der Warteschlange; gezaehlt wird, wie der Ordner waechst
+                var open = EpicV2.Installs().Where(i => !i.Complete).ToList();
+                if (open.Count > 0)
+                {
+                    var expected = EpicV2.Expected();
+                    foreach (var i in open)
+                    {
+                        long total;
+                        if (!expected.TryGetValue(i.App, out total) || total <= 0 || res.Any(d => d.id == "epic-" + i.App)) continue;
+                        long done = Math.Min(total, Shell.DirSize(i.Dir, null));
+                        res.Add(Track(new Download { id = "epic-" + i.App, name = EpicV2.TitleCached(i), source = "Epic", done = done, total = total }));
+                    }
+                }
+            }
+            catch (Exception) { }
 
             return res;
         }
@@ -422,6 +446,178 @@ namespace GameHub
         {
             var m = Regex.Match(text, "\"" + Regex.Escape(key) + "\"\\s+\"((?:[^\"\\\\]|\\\\.)*)\"", RegexOptions.IgnoreCase);
             return m.Success ? Regex.Unescape(m.Groups[1].Value) : null;
+        }
+    }
+
+    // Der neue Epic Games Launcher (seit Ende 2026) wird pro Benutzer installiert und fuehrt seine Daten nicht mehr unter
+    // C:\ProgramData\Epic, sondern in %LOCALAPPDATA%\com.epicgames.eglv2: installations.jsonl (ein Eintrag je Installation),
+    // download\queue.json (laufende Downloads), cache\<Umgebung>\catalog-cache.json (Namen und Bilder) und je Konto eine
+    // library-cache.json (was dir gehoert). Game Hub liest diese Dateien nur; Anmeldedaten im Ordner auth bleiben unberuehrt.
+    static class EpicV2
+    {
+        static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        public class Install { public string Id, Dir, Namespace, Item, App, Exe; public bool Complete; }
+
+        public static string Root
+        {
+            get { return Environment.GetEnvironmentVariable("GAMEHUB_TEST_EPIC") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "com.epicgames.eglv2"); }
+        }
+
+        // Der Launcher schreibt waehrend des Lesens weiter: Datei teilen statt sperren
+        static string Read(string file)
+        {
+            using (var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var r = new StreamReader(fs, Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        static string Str(Dict m, string key) { object v; return m != null && m.TryGetValue(key, out v) ? v as string : null; }
+        static bool Flag(Dict m, string key) { object v; return m != null && m.TryGetValue(key, out v) && v is bool && (bool)v; }
+
+        // Die Datei ist ein Protokoll: Ein spaeterer Eintrag zur selben Installation ersetzt den frueheren.
+        public static List<Install> Installs()
+        {
+            var map = new Dictionary<string, Install>();
+            var order = new List<string>();
+            try
+            {
+                var file = Path.Combine(Root, "installations.jsonl");
+                if (!File.Exists(file)) return new List<Install>();
+                foreach (var line in Read(file).Split('\n'))
+                {
+                    if (line.Trim().Length < 2) continue;
+                    Dict m;
+                    try { m = Json.DeserializeObject(line) as Dict; } catch (Exception) { continue; }   // halb geschriebene letzte Zeile
+                    var id = Str(m, "installationId");
+                    if (id == null) continue;   // Kopfzeile
+                    if (Flag(m, "deleted") || Flag(m, "removed") || Flag(m, "uninstalled")) { map.Remove(id); continue; }
+                    if (!map.ContainsKey(id)) order.Add(id);
+                    map[id] = new Install { Id = id, Dir = Str(m, "dir"), Namespace = Str(m, "namespace"), Item = Str(m, "itemId"), App = Str(m, "artifactId"), Exe = Str(m, "launchExecutable"), Complete = Flag(m, "complete") };
+                }
+            }
+            catch (Exception ex) { Owned.LastError = "Epic (neu): " + ex.Message; }
+            // Eintraege ohne Ordner bleiben uebrig, wenn ein Spiel von Hand geloescht wurde
+            return order.Where(map.ContainsKey).Select(id => map[id]).Where(i => !string.IsNullOrEmpty(i.App) && !string.IsNullOrEmpty(i.Dir) && Directory.Exists(i.Dir)).ToList();
+        }
+
+        static IEnumerable<string> Environments()
+        {
+            var cache = Path.Combine(Root, "cache");
+            return Directory.Exists(cache) ? Directory.GetDirectories(cache) : new string[0];
+        }
+
+        // Katalog: Kennung des Eintrags -> Eintrag (Titel, Bilder, Kategorien), im selben Aufbau wie beim alten Launcher
+        public static Dictionary<string, Dict> Catalog()
+        {
+            var res = new Dictionary<string, Dict>();
+            foreach (var env in Environments())
+            {
+                try
+                {
+                    var file = Path.Combine(env, "catalog-cache.json");
+                    if (!File.Exists(file)) continue;
+                    var all = Json.DeserializeObject(Read(file)) as Dict;
+                    object items;
+                    if (all == null || !all.TryGetValue("items", out items) || !(items is Dict)) continue;
+                    foreach (var kv in (Dict)items)
+                    {
+                        var entry = kv.Value as Dict; object it;
+                        if (entry != null && entry.TryGetValue("item", out it) && it is Dict) res[kv.Key] = (Dict)it;
+                    }
+                }
+                catch (Exception ex) { Owned.LastError = "Epic-Katalog (neu): " + ex.Message; }
+            }
+            return res;
+        }
+
+        // Kennungen der Eintraege, die dem angemeldeten Konto gehoeren; null, wenn es dazu keine Datei gibt
+        public static HashSet<string> OwnedItems()
+        {
+            HashSet<string> res = null;
+            foreach (var env in Environments())
+            {
+                var accounts = Path.Combine(env, "account");
+                if (!Directory.Exists(accounts)) continue;
+                foreach (var acc in Directory.GetDirectories(accounts))
+                {
+                    try
+                    {
+                        var file = Path.Combine(acc, "library-cache.json");
+                        if (!File.Exists(file)) continue;
+                        var all = Json.DeserializeObject(Read(file)) as Dict;
+                        object items;
+                        if (all == null || !all.TryGetValue("items", out items) || !(items is IEnumerable)) continue;
+                        res = res ?? new HashSet<string>();
+                        foreach (var rec in ((IEnumerable)items).OfType<Dict>())
+                        {
+                            object app, own;
+                            if (rec.TryGetValue("owned", out own) && own is bool && !(bool)own) continue;
+                            if (rec.TryGetValue("appId", out app) && app is Dict) { var id = Str((Dict)app, "itemId"); if (id != null) res.Add(id); }
+                        }
+                    }
+                    catch (Exception ex) { Owned.LastError = "Epic-Bibliothek (neu): " + ex.Message; }
+                }
+            }
+            return res;
+        }
+
+        public static string Title(Dictionary<string, Dict> catalog, string item)
+        {
+            Dict it;
+            var t = item != null && catalog.TryGetValue(item, out it) ? Str(it, "title") : null;
+            return string.IsNullOrWhiteSpace(t) ? null : t;
+        }
+
+        public static string Image(Dictionary<string, Dict> catalog, string item, params string[] types)
+        {
+            Dict it; object list;
+            if (item == null || !catalog.TryGetValue(item, out it) || !it.TryGetValue("keyImages", out list) || !(list is IEnumerable)) return null;
+            var imgs = ((IEnumerable)list).OfType<Dict>().ToList();
+            foreach (var type in types)
+            {
+                var url = imgs.Where(i => Str(i, "type") == type).Select(i => Str(i, "url")).FirstOrDefault(u => u != null && u.StartsWith("https://"));
+                if (url != null) return url;
+            }
+            return null;
+        }
+
+        // Laufende Downloads: Kennung der Anwendung -> erwartete Groesse in Bytes
+        public static Dictionary<string, long> Expected()
+        {
+            var res = new Dictionary<string, long>();
+            try
+            {
+                var file = Path.Combine(Root, "download", "queue.json");
+                if (!File.Exists(file)) return res;
+                var all = Json.DeserializeObject(Read(file)) as Dict;
+                object ops;
+                if (all == null || !all.TryGetValue("operations", out ops) || !(ops is IEnumerable)) return res;
+                foreach (var op in ((IEnumerable)ops).OfType<Dict>())
+                {
+                    object app, bytes;
+                    if (!op.TryGetValue("app_id", out app) || !(app is Dict) || !op.TryGetValue("expected_bytes", out bytes) || bytes == null) continue;
+                    var name = Str((Dict)app, "appName");
+                    try { if (name != null) res[name] = Convert.ToInt64(bytes); } catch (Exception) { }
+                }
+            }
+            catch (Exception) { }
+            return res;
+        }
+
+        public static string Key(Install i) { return Uri.EscapeDataString(i.Namespace + ":" + i.Item + ":" + i.App); }
+
+        // Namen fuer die Download-Anzeige, die mehrmals in der Sekunde fragt: Katalog nur einmal je Spiel lesen
+        static readonly Dictionary<string, string> titles = new Dictionary<string, string>();
+        public static string TitleCached(Install i)
+        {
+            string t;
+            lock (titles)
+            {
+                if (titles.TryGetValue(i.App, out t)) return t;
+                t = Title(Catalog(), i.Item) ?? Path.GetFileName(i.Dir.TrimEnd('\\'));
+                titles[i.App] = t;
+                return t;
+            }
         }
     }
 }

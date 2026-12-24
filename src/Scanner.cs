@@ -44,7 +44,7 @@ namespace GameHub
         {
             Directory.CreateDirectory(artDir);
             var all = new List<Game>();
-            foreach (var scan in new Func<List<Game>>[] { Steam, Epic, Ubisoft, Gog, () => Xbox(artDir), Uninstall, () => manual ?? new List<Game>() })
+            foreach (var scan in new Func<List<Game>>[] { Steam, Epic, EpicNew, Ubisoft, Gog, () => Xbox(artDir), Uninstall, () => manual ?? new List<Game>() })
             {
                 try { foreach (var g in scan()) Add(all, g); }
                 catch (Exception ex) { Trace.WriteLine(ex); } // eine kaputte Quelle darf die anderen nicht blockieren
@@ -225,6 +225,24 @@ namespace GameHub
                 if (File.Exists(exe)) g.exe = exe;
                 object sz;
                 if (m.TryGetValue("InstallSize", out sz) && sz != null) try { g.size = Convert.ToInt64(sz); } catch (Exception) { }
+                res.Add(g);
+            }
+            return res;
+        }
+
+        // Neuer Epic Games Launcher: fertig installierte Spiele aus seiner Liste, Namen und Bilder aus seinem Katalog
+        static List<Game> EpicNew()
+        {
+            var res = new List<Game>();
+            var installs = EpicV2.Installs().Where(i => i.Complete).ToList();
+            if (installs.Count == 0) return res;
+            var cat = EpicV2.Catalog();
+            foreach (var i in installs)
+            {
+                var g = new Game { id = "epic-" + i.App, name = EpicV2.Title(cat, i.Item) ?? Path.GetFileName(i.Dir.TrimEnd('\\')), source = "Epic", dir = i.Dir,
+                    target = "com.epicgames.launcher://apps/" + EpicV2.Key(i) + "?action=launch&silent=true",
+                    art = EpicV2.Image(cat, i.Item, "DieselGameBoxTall"), hero = EpicV2.Image(cat, i.Item, "DieselGameBox", "DieselGameBoxWide") };
+                if (!string.IsNullOrEmpty(i.Exe)) { var exe = Path.Combine(i.Dir, i.Exe.Replace('/', '\\')); if (File.Exists(exe)) g.exe = exe; }
                 res.Add(g);
             }
             return res;

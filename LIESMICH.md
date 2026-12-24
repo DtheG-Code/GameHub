@@ -51,6 +51,8 @@ Unter **Bibliothek → Nicht installiert** stehen die Spiele, die dir gehören, 
 | Battle.net | Battle.net legt lokal nicht ab, was dir gehört. Gezeigt wird der Katalog von Battle.net; ob du ein Spiel installieren kannst, steht dort auf der Seite des Spiels | Keiner |
 | Xbox | Xbox verrät lokal nicht, was dir gehört. Zuschaltbar ist der öffentliche Katalog des PC Game Pass: spielbar mit laufendem Abo | Keiner, den zeigt die Xbox-App |
 
+Epic hat Ende 2026 einen neuen Launcher eingeführt, der pro Benutzer installiert wird und seine Daten unter `%LOCALAPPDATA%\com.epicgames.eglv2` führt. Game Hub liest beide: den alten (unter `C:\ProgramData\Epic`) und den neuen (installierte Spiele, Bibliothek, laufende Downloads). Die Anmeldedaten des Launchers fasst Game Hub nicht an.
+
 Der Epic-Launcher löscht seinen Katalog zeitweise, solange er läuft. Game Hub merkt sich deshalb die zuletzt gelesene Epic-Liste.
 
 Läuft ein Download, erscheint oben eine Anzeige mit Anzahl und Gesamttempo, auf der Kachel ein Balken und in den Details Größe und Restzeit. Das Herunterladen selbst machen weiterhin Steam und Epic. Ist ein Download fertig, rückt das Spiel von selbst in die Bibliothek.
