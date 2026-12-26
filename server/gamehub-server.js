@@ -568,7 +568,9 @@ const routes = {
   'POST /v1/device/key': (req, b) => {
     const { user, device } = auth(req), d = user.devices[device];
     limit('dkey:' + user.id, 20, 600e3);
-    if (d.enc === b.enc && d.encSig === b.encSig) return {};
+    // Derselbe Schluessel ist kein Wechsel, auch wenn das Geraet ihn neu unterschrieben hat (jede Unterschrift faellt anders aus).
+    // Vorher loeschte jedes erneute Anmelden die Schluesselpakete des Geraets und zaehlte alle Raeume weiter.
+    if (d.enc && d.enc === b.enc) return {};
     importKey(b.enc);
     if (!verify(d.pub, `gamehub-enc-v1\n${state.serverId}\n${user.id}\n${device}\n${b.enc}`, b.encSig)) throw new Fail(400, 'schluessel_ungueltig');
     if (d.enc) { forgetDevices([device]); for (const r of Object.values(state.rooms)) if (canSee(r, user.id)) rotate(r); }   // Schluessel gewechselt: alte Pakete sind wertlos

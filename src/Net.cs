@@ -96,6 +96,25 @@ namespace GameHub
                 return Convert.ToBase64String(ec.DeriveKeyFromHash(other, HashAlgorithmName.SHA256, null, Encoding.UTF8.GetBytes(context)));
         }
 
+        // Hat der Server fuer dieses Geraet schon genau diesen Verschluesselungsschluessel?
+        bool EncKeyNeeded(Dict hello)
+        {
+            try
+            {
+                string mine;
+                using (var k = EncKey()) mine = PublicKey(k);
+                object list;
+                if (hello == null || !hello.TryGetValue("devices", out list) || !(list is System.Collections.IEnumerable)) return true;
+                foreach (var x in ((System.Collections.IEnumerable)list).OfType<Dict>())
+                {
+                    object dev, enc;
+                    if (x.TryGetValue("device", out dev) && (dev as string) == S("deviceId")) return !(x.TryGetValue("enc", out enc) && (enc as string) == mine);
+                }
+            }
+            catch (Exception) { }
+            return true;
+        }
+
         // Den oeffentlichen Teil des Verschluesselungsschluessels beim Server hinterlegen, beglaubigt mit dem Anmeldeschluessel
         async Task PublishEncKey()
         {
@@ -309,7 +328,6 @@ namespace GameHub
                         await Task.Delay(60000, t);
                         continue;
                     }
-                    await PublishEncKey();
                     var req = new HttpRequestMessage(HttpMethod.Get, S("url") + "/v1/events");
                     req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
                     using (var res = await stream.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, t))
@@ -333,6 +351,10 @@ namespace GameHub
                                 {
                                     object d = null;
                                     try { d = json.DeserializeObject(data); } catch (Exception) { }
+                                    // Der Verschluesselungsschluessel wird nur hinterlegt, wenn der Server ihn noch nicht oder einen anderen hat.
+                                    // Frueher geschah das bei jedem Verbinden; der Server wertete es als Schluesselwechsel, loeschte alle
+                                    // Schluesselpakete dieses Geraets und zaehlte jeden Raum weiter: Nach jedem Neustart war der Verlauf unlesbar.
+                                    if (type == "hello" && EncKeyNeeded(d as Dict)) await PublishEncKey();
                                     Raise(type, d);
                                     type = data = null;
                                 }

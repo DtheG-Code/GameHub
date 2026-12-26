@@ -1017,15 +1017,23 @@ img.avatar { object-fit: cover; background: rgb(255 255 255 / .08); }
 .fx-scan::after { background: linear-gradient(transparent 46%, color-mix(in srgb, var(--p1) 60%, transparent) 50%, transparent 54%); background-size: 100% 220%; mix-blend-mode: screen; animation: scanMove 2.6s linear infinite; }
 @keyframes scanMove { from { background-position: 0 130%; } to { background-position: 0 -130%; } }
 .pp.fx { overflow: hidden; }
-.deco { position: relative; display: inline-grid; border-radius: 50%; --dw: .16rem; flex: none; }
+/* Rahmen um Profilbilder. Der Kasten ist immer genau so gross wie das Bild (auch wenn die Umgebung ihn strecken will), und
+   gedreht wird der Farbverlauf, nicht der Kasten: So sitzt der Ring ueberall mittig und wackelt nicht um halbe Pixel. */
+@property --da { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+.deco { position: relative; display: inline-grid; place-items: center; border-radius: 50%; --dw: .16rem; flex: none !important; width: max-content !important; height: max-content !important; padding: 0 !important; overflow: visible !important; line-height: 0; vertical-align: middle; }
+.deco > .avatar { margin: 0 !important; transform: none !important; }
 .deco.xs { --dw: .09rem; } .deco.xl { --dw: .26rem; }
-.deco::before { content: ''; position: absolute; inset: calc(var(--dw) * -1.7); border-radius: 50%; padding: var(--dw); background: conic-gradient(#35e0ff, #b45cff, #ff5ca8, #35e0ff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: spin 3.2s linear infinite; pointer-events: none; z-index: 1; }
-.deco-flame::before { background: conic-gradient(#ff3d00, #ffb300, #ff6d00, #ffd54f, #ff3d00); animation-duration: 1.6s; filter: drop-shadow(0 0 .3rem #ff6d00); }
-.deco-frost::before { background: conic-gradient(#e0f7ff, #7fd4ff, #ffffff, #4fb6ff, #e0f7ff); animation-duration: 7s; filter: drop-shadow(0 0 .3rem #7fd4ff); }
-.deco-rainbow::before { background: conic-gradient(#ff5252, #ffb74d, #fff176, #69f0ae, #40c4ff, #7c4dff, #ff4081, #ff5252); animation-duration: 4s; }
+.deco::before { content: ''; position: absolute; inset: calc(var(--dw) * -1.7); border-radius: 50%; padding: var(--dw); background: conic-gradient(from var(--da), #35e0ff, #b45cff, #ff5ca8, #35e0ff); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude; animation: decoTurn 3.2s linear infinite; pointer-events: none; z-index: 1; }
+@keyframes decoTurn { to { --da: 360deg; } }
+.deco-flame::before { background: conic-gradient(from var(--da), #ff3d00, #ffb300, #ff6d00, #ffd54f, #ff3d00); animation-duration: 1.6s; filter: drop-shadow(0 0 .3rem #ff6d00); }
+.deco-frost::before { background: conic-gradient(from var(--da), #e0f7ff, #7fd4ff, #ffffff, #4fb6ff, #e0f7ff); animation-duration: 7s; filter: drop-shadow(0 0 .3rem #7fd4ff); }
+.deco-rainbow::before { background: conic-gradient(from var(--da), #ff5252, #ffb74d, #fff176, #69f0ae, #40c4ff, #7c4dff, #ff4081, #ff5252); animation-duration: 4s; }
 .deco-pulse::before { background: var(--pc); animation: decoPulse 1.5s ease-in-out infinite; }
 @keyframes decoPulse { 50% { transform: scale(1.14); opacity: .3; } }
-.deco-orbit::before { background: conic-gradient(transparent 0 74%, #fff 88%, var(--pc) 100%); animation-duration: 1.7s; }
+.deco-orbit::before { background: conic-gradient(from var(--da), transparent 0 74%, #fff 88%, var(--pc) 100%); animation-duration: 1.7s; }
+/* Wer spricht: Mit Rahmen waechst der ganze Rahmen mit, und der gruene Ring liegt aussen um ihn herum statt darunter */
+.tile.person.talk .deco { transform: scale(1.04); transition: transform .2s var(--ease); }
+.tile.person.talk .deco > .avatar { box-shadow: 0 0 0 .6rem #0c0f15, 0 0 0 .8rem var(--console), 0 .8rem 2rem rgb(0 0 0 / .4); }
 
 /* Profil bearbeiten */
 .sdlg.profile.big { width: min(62rem, 96vw); }

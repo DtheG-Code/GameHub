@@ -319,7 +319,10 @@ function modal(title, build, opt) {
   body.append = (...n) => Element.prototype.append.apply(body, n.flat().filter(x => x != null && x !== false));   // Bedingte Teile duerfen fehlen
   d.append(mk('header', null, mk('h2', { textContent: title }), mk('button', { className: 'icon', title: 'Schließen', onclick: close }, ico('close'))), body);
   d.addEventListener('close', () => { d.remove(); if (opt && opt.onClose) opt.onClose(); });
-  d.addEventListener('keydown', e => { if (e.code !== 'Escape' && e.target.matches('input, textarea, select')) e.stopPropagation(); });
+  d.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.target.matches('input.text')) { const b = d.querySelector('.actions .btn.primary:not(:disabled)'); if (b) { e.preventDefault(); b.click(); } }
+    if (e.code !== 'Escape' && e.target.matches('input, textarea, select')) e.stopPropagation();
+  });
   document.body.append(d); build(body, close); d.showModal();
   return d;
 }
@@ -389,10 +392,12 @@ function roomDialog(r, priv, kind) {
     const people = priv && mk('div', { className: 'pick' }, net.members.filter(m => m.id !== net.me.id).map(m => { const b = mk('button', { type: 'button', className: chosen.has(m.id) ? 'on' : '', onclick: () => { chosen.has(m.id) ? chosen.delete(m.id) : chosen.add(m.id); b.classList.toggle('on'); } }, avatar(m.id, 'xs'), mk('span', { textContent: m.name }), ico('check')); return b; }));
     body.append(field('Name', name), field('Thema', topic), field('Symbol', icons), kinds && field('Art', kinds, 'In jedem Raum kann geschrieben werden. Sprachräume haben zusätzlich Sprache und Bildschirm.'),
       people && field('Wer darf hinein', people, 'Nur diese Mitglieder sehen den Raum und bekommen seinen Schlüssel. Wer später entfernt wird, kann neue Nachrichten nicht mehr lesen.'),
-      mk('div', { className: 'actions' }, mk('button', { className: 'btn', onclick: close }, 'Abbrechen'), mk('button', { className: 'btn primary', onclick: () => {
-        if (!name.value.trim()) return name.focus();
-        if (r) { const add = priv ? [...chosen].filter(x => !r.members.includes(x)) : [], remove = priv ? r.members.filter(x => !chosen.has(x)) : []; netTry('/v1/room/update', { id: r.id, name: name.value, topic: topic.value, icon, add, remove }, close); }
-        else netTry('/v1/room/create', { name: name.value, topic: topic.value, icon, kind: k, private: priv, members: [...chosen] }, x => { close(); if (!roomOf(x.room.id)) net.rooms.push(x.room); openRoom(x.room.id); });
+      mk('div', { className: 'actions' }, mk('button', { className: 'btn', onclick: close }, 'Abbrechen'), mk('button', { className: 'btn primary', onclick: e => {
+        if (!name.value.trim()) { toast('Gib dem Raum einen Namen.'); return name.focus(); }
+        const btn = e.currentTarget, label = btn.textContent, free = () => { btn.disabled = false; btn.textContent = label; };
+        btn.disabled = true; btn.textContent = r ? 'Wird gespeichert …' : 'Wird angelegt …';
+        if (r) { const add = priv ? [...chosen].filter(x => !r.members.includes(x)) : [], remove = priv ? r.members.filter(x => !chosen.has(x)) : []; netTry('/v1/room/update', { id: r.id, name: name.value, topic: topic.value, icon, add, remove }, close).then(free, free); }
+        else netTry('/v1/room/create', { name: name.value, topic: topic.value, icon, kind: k, private: priv, members: [...chosen] }, x => { close(); if (!roomOf(x.room.id)) net.rooms.push(x.room); openRoom(x.room.id); }).then(free, free);
       } }, r ? 'Speichern' : 'Anlegen')));
     setTimeout(() => name.focus(), 50);
   });
