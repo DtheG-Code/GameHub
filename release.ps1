@@ -68,6 +68,21 @@ Remove-Item $setup -Force -ErrorAction SilentlyContinue
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'setup\build-setup.ps1') -Zip $zip -Out $setup
 if (-not (Test-Path $setup)) { throw 'Der Bau hat kein Installationsprogramm ergeben.' }
 
+# Vor dem Veroeffentlichen prueft Windows Sicherheit Paket und Installationsprogramm (ohne etwas zu entfernen).
+# Meldet es eine der Dateien, wird nichts veroeffentlicht: sonst bekaemen alle, die aktualisieren, einen Virenalarm.
+$mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+if (Test-Path $mp) {
+  foreach ($f in $zip, $setup) {
+    $scan = (& $mp -Scan -ScanType 3 -File $f -DisableRemediation | Out-String)
+    if ($LASTEXITCODE -eq 0 -and $scan -match 'found no threats') { Write-Output "Windows Sicherheit: $(Split-Path $f -Leaf) ohne Befund." }
+    elseif ($LASTEXITCODE -eq 2 -or $scan -match 'Threat\s+:') {
+      $name = if ($scan -match 'Threat\s+:\s+(\S+)') { $Matches[1] } else { 'unbekannt' }
+      throw "Windows Sicherheit meldet $(Split-Path $f -Leaf) als $name. Nichts veroeffentlicht. Noch einmal bauen; bleibt der Befund, die Datei bei Microsoft als Fehlalarm einreichen."
+    }
+    else { Write-Warning "Windows Sicherheit konnte $(Split-Path $f -Leaf) nicht pruefen (Code $LASTEXITCODE)." }
+  }
+} else { Write-Warning 'Windows Sicherheit (MpCmdRun) nicht gefunden: Paket wurde nicht auf Virenalarm geprueft.' }
+
 if ($NoPublish) { Write-Output 'Nicht veroeffentlicht (-NoPublish).'; exit 0 }
 if (-not $Notes) { $Notes = "Game Hub $Version" }
 & gh release create "v$Version" $zip "$zip.sig" $setup --repo $repo --title "Game Hub $Version" --notes $Notes

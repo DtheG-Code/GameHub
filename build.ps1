@@ -79,11 +79,29 @@ if ($running -and $stale) {
   Get-ChildItem $app -Filter '*.alt' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 if (-not $running -or $stale) {
-  & $csc /nologo /target:winexe /platform:x64 /optimize+ /langversion:latest /codepage:65001 `
-    "/out:$exe" "/win32manifest:$root\src\app.manifest" "/win32icon:$ico" `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
-    /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll "/r:$lib\Microsoft.Web.WebView2.Core.dll" $src
-  if ($LASTEXITCODE -ne 0) { throw 'Kompilieren fehlgeschlagen.' }
+  # Angaben zum Programm (Name, Fassung, Herkunft). Sie stehen in den Dateieigenschaften und im Task-Manager;
+  # ein Programm ganz ohne solche Angaben stufen Virenscanner eher als verdaechtig ein.
+  $verFile = Join-Path $app 'version.txt'
+  $ver = if ($Version) { $Version } elseif (Test-Path $verFile) { ([IO.File]::ReadAllText($verFile)).Trim() } else { '0.0.0.0' }
+  if ($ver -notmatch '^\d{1,5}(\.\d{1,5}){1,3}$') { $ver = '0.0.0.0' }
+  $info = Join-Path ([IO.Path]::GetTempPath()) ("gamehub-info-" + [Guid]::NewGuid().ToString('N') + ".cs")
+  [IO.File]::WriteAllText($info, @"
+using System.Reflection;
+[assembly: AssemblyTitle("Game Hub")]
+[assembly: AssemblyProduct("Game Hub")]
+[assembly: AssemblyDescription("Spielebibliothek, Hotbar und Xbox-Stream")]
+[assembly: AssemblyCompany("DtheG-Code")]
+[assembly: AssemblyCopyright("Quelltext: github.com/DtheG-Code/GameHub")]
+[assembly: AssemblyFileVersion("$ver")]
+[assembly: AssemblyInformationalVersion("$ver")]
+"@, (New-Object Text.UTF8Encoding($false)))
+  try {
+    & $csc /nologo /target:winexe /platform:x64 /optimize+ /langversion:latest /codepage:65001 `
+      "/out:$exe" "/win32manifest:$root\src\app.manifest" "/win32icon:$ico" `
+      /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll `
+      /r:System.Net.Http.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /r:Microsoft.CSharp.dll "/r:$lib\Microsoft.Web.WebView2.Core.dll" $src $info
+    if ($LASTEXITCODE -ne 0) { throw 'Kompilieren fehlgeschlagen.' }
+  } finally { Remove-Item $info -Force -ErrorAction SilentlyContinue }
 }
 
 if ((Test-Path $oldExe) -and (Get-FileHash $oldExe).Hash -ne (Get-FileHash $exe).Hash) {

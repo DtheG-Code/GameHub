@@ -20,13 +20,33 @@ $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 if (-not $vs) { throw 'Visual Studio Build Tools wurden nicht gefunden.' }
 $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
 $ico = Join-Path $root 'src\app.ico'
+# Angaben zum Programm (Name, Fassung, Herkunft) fuer Dateieigenschaften und Virenscanner; die Fassung steht im Paket.
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$ver = '0.0.0.0'
+$z = [IO.Compression.ZipFile]::OpenRead($Zip)
+try {
+  $e = $z.GetEntry('version.txt')
+  if ($e) { $r = New-Object IO.StreamReader ($e.Open()); try { $ver = $r.ReadToEnd().Trim() } finally { $r.Dispose() } }
+} finally { $z.Dispose() }
+if ($ver -notmatch '^\d{1,5}(\.\d{1,5}){1,3}$') { $ver = '0.0.0.0' }
+$info = Join-Path ([IO.Path]::GetTempPath()) ("gamehub-info-" + [Guid]::NewGuid().ToString('N') + ".cs")
+[IO.File]::WriteAllText($info, @"
+using System.Reflection;
+[assembly: AssemblyTitle("Game Hub Setup")]
+[assembly: AssemblyProduct("Game Hub")]
+[assembly: AssemblyDescription("Installiert Game Hub fuer den angemeldeten Benutzer")]
+[assembly: AssemblyCompany("DtheG-Code")]
+[assembly: AssemblyCopyright("Quelltext: github.com/DtheG-Code/GameHub")]
+[assembly: AssemblyFileVersion("$ver")]
+[assembly: AssemblyInformationalVersion("$ver")]
+"@, (New-Object Text.UTF8Encoding($false)))
 try {
   $define = if ($Shot) { '/define:SHOT' } else { '/define:RELEASE' }
   & $csc /nologo /target:winexe /platform:x64 /optimize+ /langversion:latest /codepage:65001 $define `
     "/out:$Out" "/win32manifest:$PSScriptRoot\setup.manifest" "/win32icon:$ico" `
     "/resource:$Zip,pkg.zip" "/resource:$sig,pkg.sig" "/resource:$keyFile,pkg.key" "/resource:$ico,app.ico" `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:Microsoft.CSharp.dll `
-    "$PSScriptRoot\Setup.cs"
+    "$PSScriptRoot\Setup.cs" $info
   if ($LASTEXITCODE -ne 0) { throw 'Kompilieren des Installationsprogramms fehlgeschlagen.' }
-} finally { Remove-Item $keyFile -Force -ErrorAction SilentlyContinue }
+} finally { Remove-Item $keyFile, $info -Force -ErrorAction SilentlyContinue }
 Write-Output ("Installationsprogramm: {0} ({1:N1} MB)" -f $Out, ((Get-Item $Out).Length / 1MB))
