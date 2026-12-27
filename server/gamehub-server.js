@@ -24,9 +24,17 @@ const TURN_URLS = (process.env.GAMEHUB_TURN_URLS || '').split(',').map(s => s.tr
 const TURN_SECRET = process.env.GAMEHUB_TURN_SECRET || '';
 const BLOB_TOTAL = Math.max(16, +(process.env.GAMEHUB_BLOB_MB || 2048)) * 1024 * 1024;
 const BLOB_MAX = 10 * 1024 * 1024, AVATAR_MAX = 10 * 1024 * 1024;
+// Grosse Dateien: in Stuecken von 8 MiB Inhalt (verschluesselt 16 Bytes mehr), bis 5 GiB je Datei. Jedes Stueck geht als Strom
+// direkt auf die Platte und von dort wieder hinaus; im Speicher liegt nie mehr als der Puffer des Stroms.
+const envNum = (name, def, min) => { const v = process.env[name]; const n = v === undefined || v === '' ? def : +v; return Number.isFinite(n) ? Math.max(min, n) : def; };
+const FILE_PART = 8 * 1024 * 1024 + 16, FILE_PARTS = 640, FILE_MAX = FILE_PARTS * FILE_PART;
+const FILE_TOTAL = envNum('GAMEHUB_FILES_GB', 50, 1) * 1024 ** 3;          // alle grossen Dateien zusammen
+const FILE_USER = envNum('GAMEHUB_FILES_USER_GB', 20, 1) * 1024 ** 3;      // Anteil eines Mitglieds
+const FILE_DAYS = envNum('GAMEHUB_FILES_DAYS', 30, 0);                     // danach verschwindet die Datei (0: bleibt, bis die Nachricht geloescht wird)
+const FILE_IDLE = 2 * 3600e3, FILE_RESERVE = 2 * 1024 ** 3, FILE_OPEN = 3; // unfertige Uploads: Frist ohne neues Stueck; Platz, der auf der Platte frei bleiben muss; unfertige je Mitglied
 // Verlauf: Alles bleibt auf der Platte (bis zur Obergrenze je Raum), im Speicher liegen nur die juengsten Nachrichten
 const HISTORY_MEM = 400, HISTORY_MEM_BYTES = 1024 * 1024, HISTORY_STEP = 256, HISTORY_STEP_BYTES = 256 * 1024, HISTORY_PAGE_BYTES = 1024 * 1024, HISTORY_DISK = Math.max(4, +(process.env.GAMEHUB_HISTORY_MB || 64)) * 1024 * 1024;
-const VERSION = 3;
+const VERSION = 4;
 
 // ---- kleine Helfer ----
 const b64u = buf => Buffer.from(buf).toString('base64url');
@@ -41,14 +49,14 @@ class Fail extends Error { constructor(status, code) { super(code); this.status 
 
 // ---- Zustand auf der Platte: Mitglieder, Einladungen, Abgleich, Raeume, verpackte Raumschluessel ----
 fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-const ROOM_DIR = path.join(DATA, 'rooms'), BLOB_DIR = path.join(DATA, 'blobs'), AVATAR_DIR = path.join(DATA, 'avatars');
-for (const d of [ROOM_DIR, BLOB_DIR, AVATAR_DIR]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+const ROOM_DIR = path.join(DATA, 'rooms'), BLOB_DIR = path.join(DATA, 'blobs'), AVATAR_DIR = path.join(DATA, 'avatars'), FILE_DIR = path.join(DATA, 'files');
+for (const d of [ROOM_DIR, BLOB_DIR, AVATAR_DIR, FILE_DIR]) fs.mkdirSync(d, { recursive: true, mode: 0o700 });
 const STATE_FILE = path.join(DATA, 'state.json');
-let state = { serverId: rand(16), users: {}, invites: {}, sync: {}, rooms: {}, keys: {}, blobs: {}, roles: {}, seq: 0 };
+let state = { serverId: rand(16), users: {}, invites: {}, sync: {}, rooms: {}, keys: {}, blobs: {}, files: {}, roles: {}, seq: 0 };
 try { state = Object.assign(state, JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'))); } catch (e) { if (e.code !== 'ENOENT') { console.error('state.json ist beschaedigt: ' + e.message); process.exit(1); } }
 // Tabellen ohne geerbte Eigenschaften: Eine Kennung wie "constructor" oder "__proto__" trifft so nie etwas.
 const bare = o => Object.assign(Object.create(null), o);
-for (const k of ['users', 'invites', 'sync', 'rooms', 'keys', 'blobs', 'roles']) state[k] = bare(state[k]);
+for (const k of ['users', 'invites', 'sync', 'rooms', 'keys', 'blobs', 'files', 'roles']) state[k] = bare(state[k]);
 for (const u of Object.values(state.users)) { u.devices = bare(u.devices); u.profile = u.profile || {}; u.roles = Array.isArray(u.roles) ? u.roles : []; }
 for (const k of Object.keys(state.keys)) { state.keys[k] = bare(state.keys[k]); for (const e of Object.values(state.keys[k])) e.wraps = bare(e.wraps); }
 let saveTimer = null;
@@ -147,7 +155,7 @@ function appendHistory(id, m) {
 // Schreibt die Datei Stueck fuer Stueck neu: ohne die geloeschten Zeilen und ohne die aeltesten Nachrichten im Umfang von dropBytes.
 // Was wegfaellt, nimmt seine Anhaenge mit. Scheitert etwas, bleibt die bisherige Datei unveraendert.
 function compactHistory(id, dropBytes) {
-  const file = roomFile(id), tmp = file + '.tmp', h = emptyHistory(), gone = []; let held = 0, dropped = 0;
+  const file = roomFile(id), tmp = file + '.tmp', h = emptyHistory(), gone = [], goneFiles = []; let held = 0, dropped = 0;
   const out = fs.openSync(tmp, 'w', 0o600);
   try {
     eachLine(file, line => {
@@ -155,7 +163,11 @@ function compactHistory(id, dropBytes) {
       const len = line.length + 1;
       if (dropped < dropBytes) {
         dropped += len;
-        if (line.includes('"blobs"')) { const m = parseLine(line.toString('utf8')); if (m && Array.isArray(m.blobs)) gone.push(...m.blobs.filter(isId)); }
+        if (line.includes('"blobs"') || line.includes('"files"')) {
+          const m = parseLine(line.toString('utf8'));
+          if (m && Array.isArray(m.blobs)) gone.push(...m.blobs.filter(isId));
+          if (m && Array.isArray(m.files)) goneFiles.push(...m.files.filter(isId));
+        }
         return;
       }
       if (indexDue(h)) { const m = parseLine(line.toString('utf8')); if (m) indexMark(h, m.id, h.size); }
@@ -169,7 +181,7 @@ function compactHistory(id, dropBytes) {
   } catch (e) { try { fs.closeSync(out); } catch (x) { } try { fs.unlinkSync(tmp); } catch (x) { } throw e; }
   fs.closeSync(out); fs.renameSync(tmp, file);
   try { loadTail(h, file); } catch (e) { console.error('Verlauf ' + id + ': ' + e.message); }
-  history.set(id, h); dropBlobs(gone);
+  history.set(id, h); dropBlobs(gone); dropFiles(goneFiles);
 }
 const spanEnd = (h, k) => k + 1 < h.index.length ? h.index[k + 1].pos : h.size;
 // Eine Seite: die juengsten der Liste, hoechstens n Stueck und rund 1 MB (mindestens eine)
@@ -211,10 +223,24 @@ function deleteMessage(id, hit) {
   h.dead += hit.len; h.count--;
   const i = h.mem.findIndex(m => m.id === hit.m.id); if (i >= 0) { h.memBytes -= msgSize(h.mem[i]); h.mem.splice(i, 1); }
   dropBlobs(Array.isArray(hit.m.blobs) ? hit.m.blobs.filter(isId) : []);
+  dropFiles(Array.isArray(hit.m.files) ? hit.m.files.filter(isId) : []);
   if (h.dead > Math.max(1 << 20, h.size / 4)) { try { compactHistory(id, 0); } catch (e) { console.error('Verlauf ' + id + ' verdichten: ' + e.message); } }
 }
 function dropBlobs(ids) { for (const b of ids || []) if (own(state.blobs, b)) { try { fs.unlinkSync(path.join(BLOB_DIR, b)); } catch (e) { } delete state.blobs[b]; } save(); }
 const blobTotal = () => Object.values(state.blobs).reduce((n, b) => n + b.size, 0);
+// Grosse Dateien: je Datei eine Datei auf der Platte, die Stuecke liegen darin hintereinander an fester Stelle.
+// Gezaehlt wird die angemeldete Groesse, nicht das schon Angekommene: So kann kein Upload den Platz eines anderen nehmen.
+const filePath = id => path.join(FILE_DIR, id);
+const fileOf = id => isId(id) && own(state.files, id) ? state.files[id] : null;
+const fileTotal = uid => Object.values(state.files).reduce((n, f) => n + (!uid || f.user === uid ? f.size : 0), 0);
+function dropFiles(ids) {
+  let any = false;
+  for (const f of ids || []) if (own(state.files, f)) { try { fs.unlinkSync(filePath(f)); } catch (e) { } delete state.files[f]; any = true; }
+  if (any) save();
+}
+// Freier Platz auf der Platte des Datenordners (unbekannt: keine Auskunft, dann zaehlt nur die Obergrenze)
+function diskFree() { try { const s = fs.statfsSync(DATA); return Number(s.bavail) * Number(s.bsize); } catch (e) { return Infinity; } }
+const writing = new Set();    // Dateien, in die gerade ein Stueck geschrieben wird
 
 // ---- Zustand im Speicher: Sitzungen, wer online ist, Lobbys, Sprache ----
 const sessions = new Map();   // Hash des Tokens -> { user, device, exp }
@@ -239,6 +265,8 @@ setInterval(() => {
   for (const [id, l] of lobbies) if (!l.members.length || t - l.created > 12 * 3600e3) closeLobby(id);
   // Hochgeladene Anhaenge, zu denen nach einer Stunde keine Nachricht gehoert, wieder entfernen
   dropBlobs(Object.entries(state.blobs).filter(([, b]) => !b.msg && t - b.at > 3600e3).map(([k]) => k));
+  // Grosse Dateien: unfertige Uploads ohne neues Stueck seit zwei Stunden und Dateien, deren Frist um ist
+  dropFiles(Object.entries(state.files).filter(([k, f]) => !writing.has(k) && (f.msg ? f.until > 0 && f.until < t : t - f.at > FILE_IDLE)).map(([k]) => k));
 }, 30000).unref();
 
 // ---- Zertifikat ----
@@ -322,6 +350,7 @@ function newRoom(name, kind, by, extra) {
 }
 function removeRoom(id) {
   dropBlobs(Object.entries(state.blobs).filter(([, b]) => b.room === id).map(([k]) => k));
+  dropFiles(Object.entries(state.files).filter(([, f]) => f.room === id).map(([k]) => k));
   for (const [u] of voice.get(id) || []) push([u], 'kicked', { room: id });
   voice.delete(id); history.delete(id); delete state.rooms[id]; delete state.keys[id];
   try { fs.unlinkSync(roomFile(id)); } catch (e) { }
@@ -421,7 +450,7 @@ const routes = {
     const set = streams.get(user.id);
     if (set.size >= 8) for (const old of set) { old.end(); set.delete(old); break; }
     res.gh = device; set.add(res);
-    send(res, 'hello', { me: { id: user.id, name: user.name, role: user.role, device }, members: memberList(), devices: deviceList(), lobbies: lobbiesFor(user.id), rooms: roomsFor(user.id), voice: voiceFor(user.id), roles: roleList(), version: VERSION });
+    send(res, 'hello', { me: { id: user.id, name: user.name, role: user.role, device }, members: memberList(), devices: deviceList(), lobbies: lobbiesFor(user.id), rooms: roomsFor(user.id), voice: voiceFor(user.id), roles: roleList(), version: VERSION, files: { max: FILE_PARTS * (FILE_PART - 16), part: FILE_PART - 16, days: FILE_DAYS } });
     const beat = setInterval(() => res.write(': ping\n\n'), 20000);
     req.on('close', () => {
       clearInterval(beat); set.delete(res);
@@ -689,8 +718,12 @@ const routes = {
     if (Math.floor(+b.ep) !== r.epoch || !own(state.keys[r.id], String(r.epoch))) throw new Fail(409, 'schluessel_veraltet');
     if (!isB64(b.iv, 24) || !isB64(b.ct, 24000) || !isB64(b.sig, 120)) throw new Fail(400, 'eingabe_ungueltig');
     const blobs = (Array.isArray(b.blobs) ? b.blobs : []).filter(x => isId(x) && own(state.blobs, x) && state.blobs[x].user === user.id && state.blobs[x].room === r.id && !state.blobs[x].msg).slice(0, 4);
+    // Eine grosse Datei haengt nur an einer Nachricht, wenn sie vom Absender stammt, in diesen Raum gehoert und vollstaendig angekommen ist
+    const files = (Array.isArray(b.files) ? b.files : []).filter(x => { const f = fileOf(x); return f && f.user === user.id && f.room === r.id && !f.msg && f.have === f.parts && !writing.has(x); }).slice(0, 1);
+    if (Array.isArray(b.files) && b.files.length && !files.length) throw new Fail(409, 'datei_unvollstaendig');
     const m = { id: ++state.seq, from: user.id, dev: device, at: now(), ep: r.epoch, iv: b.iv, ct: b.ct, sig: b.sig };
     if (blobs.length) { m.blobs = blobs; for (const x of blobs) state.blobs[x].msg = m.id; }
+    if (files.length) { m.files = files; for (const x of files) { state.files[x].msg = m.id; state.files[x].until = FILE_DAYS ? m.at + FILE_DAYS * 86400e3 : 0; } }
     appendHistory(r.id, m);
     save(); push(audience(r), 'msg', { room: r.id, m });
     return { id: m.id, at: m.at };
@@ -735,6 +768,39 @@ const routes = {
     if (!fs.existsSync(path.join(BLOB_DIR, id))) throw new Fail(404, 'unbekannt');
     c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': bl.size });
     fs.createReadStream(path.join(BLOB_DIR, id)).on('error', () => c.res.destroy()).pipe(c.res);
+    return null;
+  },
+  // Grosse Dateien: anmelden, Stueck fuer Stueck hochladen (PUT /v1/file, siehe fileIn), an eine Nachricht haengen (room/send).
+  // Auch hier sieht der Server nur Chiffrat; Name, Art und Schluessel stehen allein in der verschluesselten Nachricht.
+  'POST /v1/file/start': (req, b) => {
+    const { user } = auth(req), r = room(b.room, user), size = Math.floor(+b.size);
+    limit('fstart:' + user.id, 30, 3600e3);
+    if (!(size > 16)) throw new Fail(400, 'eingabe_ungueltig');
+    if (size > FILE_MAX) throw new Fail(413, 'zu_gross');
+    const parts = Math.ceil(size / FILE_PART);
+    if (size - (parts - 1) * FILE_PART <= 16) throw new Fail(400, 'eingabe_ungueltig');   // das letzte Stueck braucht Inhalt
+    if (Object.values(state.files).filter(f => f.user === user.id && !f.msg).length >= FILE_OPEN) throw new Fail(429, 'zu_viele_uploads');
+    if (fileTotal(user.id) + size > FILE_USER) throw new Fail(507, 'anteil_voll');
+    if (fileTotal() + size > FILE_TOTAL || diskFree() < size + FILE_RESERVE) throw new Fail(507, 'speicher_voll');
+    const id = rand(18);
+    fs.closeSync(fs.openSync(filePath(id), 'w', 0o600));
+    state.files[id] = { user: user.id, room: r.id, size, parts, have: 0, at: now(), msg: 0, until: 0 }; save();
+    return { id, parts };
+  },
+  'POST /v1/file/abort': (req, b) => {
+    const { user } = auth(req), f = fileOf(b.id);
+    if (f && f.user === user.id && !f.msg) dropFiles([b.id]);
+    return {};
+  },
+  'GET /v1/file': (req, b, c) => {
+    const { user } = auth(req), id = c.q.get('id'), n = Math.floor(+c.q.get('n')), f = fileOf(id);
+    limit('fget:' + user.id, 2400, 60e3);
+    if (!f || !f.msg || !(n >= 0) || n >= f.parts) throw new Fail(404, 'unbekannt');
+    room(f.room, user);
+    if (!fs.existsSync(filePath(id))) throw new Fail(404, 'unbekannt');
+    const start = n * FILE_PART, len = Math.min(FILE_PART, f.size - start);
+    c.res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': len });
+    fs.createReadStream(filePath(id), { start, end: start + len - 1 }).on('error', () => c.res.destroy()).pipe(c.res);
     return null;
   },
 
@@ -827,6 +893,32 @@ let uploads = 0;
 // Anfragen mit Dateiinhalt statt JSON und ihre Hoechstgroesse
 const BINARY = { 'PUT /v1/blob': BLOB_MAX + 64, 'PUT /v1/avatar': AVATAR_MAX, 'PUT /v1/banner': AVATAR_MAX };
 
+// Ein Stueck einer grossen Datei annehmen: der Reihe nach, mit genau der erwarteten Laenge, als Strom an seine Stelle in der Datei.
+// Dasselbe Stueck darf noch einmal kommen (etwa wenn die Antwort verloren ging); Luecken gibt es nicht.
+function fileIn(req, c, reply) {
+  const { user } = auth(req), id = c.q.get('id'), n = Math.floor(+c.q.get('n')), f = fileOf(id);
+  limit('fput:' + user.id, 1200, 60e3);
+  if (!f || f.user !== user.id || f.msg) throw new Fail(404, 'unbekannt');
+  if (!(n >= 0) || n >= f.parts || n > f.have) throw new Fail(409, 'reihenfolge');
+  const want = n === f.parts - 1 ? f.size - n * FILE_PART : FILE_PART;
+  if (+req.headers['content-length'] !== want) throw new Fail(400, 'laenge_falsch');
+  if (uploads >= 4 || writing.has(id)) throw new Fail(429, 'zu_viele_anfragen');
+  uploads++; writing.add(id);
+  let got = 0, over = false;
+  const out = fs.createWriteStream(filePath(id), { flags: 'r+', start: n * FILE_PART });
+  const end = (status, body) => { if (over) return; over = true; uploads--; writing.delete(id); if (status) reply(status, body); };
+  req.on('data', d => { got += d.length; if (got > want) { req.unpipe(out); out.destroy(); end(413, { error: 'zu_gross' }); req.destroy(); } });
+  req.on('close', () => { if (!req.complete) { out.destroy(); end(0); } });
+  out.on('error', e => { console.error('Datei ' + id + ': ' + e.message); end(e.code === 'ENOSPC' ? 507 : 500, { error: e.code === 'ENOSPC' ? 'speicher_voll' : 'fehler' }); req.destroy(); });
+  out.on('finish', () => {
+    if (over) return;
+    if (got !== want || state.files[id] !== f) return end(400, { error: 'unvollstaendig' });
+    f.have = Math.max(f.have, n + 1); f.at = now(); save();
+    end(200, { have: f.have });
+  });
+  req.pipe(out);
+}
+
 function forgetRoomDevices(r, users) {
   const ids = users.flatMap(u => own(state.users, u) ? Object.keys(state.users[u].devices) : []);
   for (const e of Object.values(state.keys[r.id])) for (const d of ids) delete e.wraps[d];
@@ -857,6 +949,7 @@ function handle(req, res) {
   const ctx = { ip, res, q: new URLSearchParams(cut < 0 ? '' : req.url.slice(cut + 1)) };
   try {
     limit('all:' + ip, 1500, 60e3);
+    if (name === 'PUT /v1/file') { fileIn(req, ctx, reply); return; }
     if (!route) throw new Fail(404, 'unbekannt');
     if (req.method === 'GET') { const out = route(req, {}, ctx); if (out) reply(200, out); return; }
     const binary = own(BINARY, name), max = binary ? BINARY[name] : name === 'PUT /v1/sync' ? 1024 * 1024 : 96 * 1024;
@@ -912,6 +1005,8 @@ for (const f of fs.readdirSync(ROOM_DIR)) if (f.endsWith('.tmp')) { try { fs.unl
 for (const id of Object.keys(state.rooms)) loadHistory(id);
 for (const f of fs.readdirSync(BLOB_DIR)) if (!own(state.blobs, f)) { try { fs.unlinkSync(path.join(BLOB_DIR, f)); } catch (e) { } }
 for (const [id, b] of Object.entries(state.blobs)) if (!own(state.rooms, b.room) || !fs.existsSync(path.join(BLOB_DIR, id))) delete state.blobs[id];
+for (const f of fs.readdirSync(FILE_DIR)) if (!own(state.files, f)) { try { fs.unlinkSync(filePath(f)); } catch (e) { } }
+for (const [id, f] of Object.entries(state.files)) if (!own(state.rooms, f.room) || !fs.existsSync(filePath(id))) { try { fs.unlinkSync(filePath(id)); } catch (e) { } delete state.files[id]; }
 if (!Object.keys(state.rooms).length) { newRoom('allgemein', 'text', ''); newRoom('Lounge', 'voice', ''); }
 
 const server = TLS ? https.createServer(tlsOptions(), handle) : http.createServer(handle);

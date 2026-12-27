@@ -164,7 +164,18 @@ const E2E = (() => {
     return crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(iv) }, key, buf);
   }
 
+  // ---- Grosse Dateien: ein Schluessel je Datei, jedes Stueck einzeln mit AES-256-GCM. Die Nonce besteht aus acht Zufallsbytes
+  // der Datei und der Stuecknummer, wiederholt sich unter einem Schluessel also nie. Die Zusatzdaten binden Nummer, Stueckzahl
+  // und Dateigroesse: Vertauschte, weggelassene oder angehaengte Stuecke fallen beim Entschluesseln auf. ----
+  async function fileCipher(k, salt) {
+    const raw = k ? unb64(k) : rnd(32), s = salt ? unb64(salt) : rnd(8);
+    if (raw.length !== 32 || s.length !== 8) throw new Error('schluessel');
+    const key = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+    const par = (i, n, size) => { const iv = new Uint8Array(12); iv.set(s); new DataView(iv.buffer).setUint32(8, i); return { name: 'AES-GCM', iv, additionalData: te.encode(`gamehub-file-v1|${i}|${n}|${size}`) }; };
+    return { k: b64(raw), iv: b64(s), seal: (i, n, size, buf) => crypto.subtle.encrypt(par(i, n, size), key, buf), open: (i, n, size, buf) => crypto.subtle.decrypt(par(i, n, size), key, buf) };
+  }
+
   function reset() { devices = new Map(); roomKeys.clear(); aesKeys.clear(); info.clear(); busy.clear(); }
   return { setDevices, device: id => devices.get(id), devicesOf: u => [...devices.values()].filter(d => d.user === u), trustNow, endorse, syncRoom, syncAll, ready, epochOf,
-    encrypt, decrypt, encryptSignal, decryptSignal, encryptFile, decryptFile, reset };
+    encrypt, decrypt, encryptSignal, decryptSignal, encryptFile, decryptFile, fileCipher, reset };
 })();

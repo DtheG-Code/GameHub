@@ -63,7 +63,12 @@ async function decode(room, m) {
   if (b.t === 'react') { v.t = 'react'; v.ref = +b.ref || 0; v.emoji = String(b.emoji || '').slice(0, 16); return v; }
   v.text = typeof b.text === 'string' ? b.text.slice(0, 4000) : '';
   const a = b.att;
-  if (a && typeof a === 'object' && /^[A-Za-z0-9_-]{8,64}$/.test(a.id) && /^image\/(png|jpeg|gif|webp)$/.test(a.type)) v.att = { id: a.id, k: String(a.k), iv: String(a.iv), name: String(a.name || '').slice(0, 80), type: a.type, w: Math.min(8192, +a.w || 0), h: Math.min(8192, +a.h || 0) };
+  if (a && typeof a === 'object' && a.file === true && /^[A-Za-z0-9_-]{8,64}$/.test(a.id) && +a.size > 0 && +a.size <= 5 * 1024 ** 3) {
+    // Datei zum Herunterladen. Aus dem Namen fliegen Steuerzeichen und Zeichen, die die Schreibrichtung drehen (damit eine Endung nicht verschleiert werden kann).
+    v.att = { file: true, id: a.id, k: String(a.k), iv: String(a.iv), name: String(a.name || '').replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 120) || 'Datei', size: Math.floor(+a.size), type: String(a.type || '').slice(0, 80) };
+    if (a.note === true) v.text = '';   // der Text war nur der Hinweis fuer aeltere Fassungen
+  }
+  else if (a && typeof a === 'object' && /^[A-Za-z0-9_-]{8,64}$/.test(a.id) && /^image\/(png|jpeg|gif|webp)$/.test(a.type)) v.att = { id: a.id, k: String(a.k), iv: String(a.iv), name: String(a.name || '').slice(0, 80), type: a.type, w: Math.min(8192, +a.w || 0), h: Math.min(8192, +a.h || 0) };
   else if (a && typeof a === 'object' && /^video\/(mp4|webm)$/.test(a.type) && Array.isArray(a.parts) && a.parts.length >= 1 && a.parts.length <= 4) {
     const part = p => p && typeof p === 'object' && /^[A-Za-z0-9_-]{8,64}$/.test(p.id) ? { id: p.id, k: String(p.k), iv: String(p.iv) } : null, parts = a.parts.map(part);
     if (parts.every(Boolean)) v.att = { video: true, type: a.type, name: String(a.name || '').slice(0, 80), size: Math.max(0, Math.min(64 * 1048576, +a.size || 0)), dur: Math.max(0, Math.min(86400, +a.dur || 0)), w: Math.min(8192, +a.w || 0), h: Math.min(8192, +a.h || 0), parts, poster: part(a.poster) };
@@ -90,9 +95,9 @@ async function retryKeys() {
   paintComposer(); paintHead(); paintBanner();
 }
 
-async function sendMessage(room, obj, blobs) {
+async function sendMessage(room, obj, blobs, files) {
   for (let i = 0; i < 2; i++) {
-    try { await netCall('/v1/room/send', Object.assign({ room, blobs: blobs || [] }, await E2E.encrypt(room, obj))); return true; }
+    try { await netCall('/v1/room/send', Object.assign({ room, blobs: blobs || [] }, files && files.length ? { files } : {}, await E2E.encrypt(room, obj))); return true; }
     catch (e) { if (e.message === 'schluessel_veraltet' && i === 0) { await E2E.syncRoom(room).catch(() => {}); continue; } toast(e.message === 'schluessel_veraltet' ? 'Der Raumschlüssel wurde gerade erneuert. Versuch es noch einmal.' : e.message); return false; }
   }
 }
@@ -150,7 +155,12 @@ async function sendVideo(file, text) {
   setSending(true);
   try {
     let info;
-    try { info = await videoInfo(file); } catch (e) { throw new Error('Dieses Video lässt sich in Game Hub nicht abspielen. Am sichersten ist MP4 mit H.264.'); }
+    try { info = await videoInfo(file); }
+    catch (e) {
+      // Nicht abspielbar: als Datei zum Herunterladen senden, wenn der Server das kann
+      if (filesOk()) { setSending(false); return sendBigFile(file, text); }
+      throw new Error('Dieses Video lässt sich in Game Hub nicht abspielen. Am sichersten ist MP4 mit H.264.');
+    }
     const made = [];
     const put = async buf => {
       const enc = await E2E.encryptFile(buf);
@@ -169,7 +179,17 @@ async function sendVideo(file, text) {
   } catch (e) { toast(e.message); }
   setSending(false);
 }
-const sendFile = (file, text) => file.type.startsWith('video/') ? sendVideo(file, text) : sendImage(file, text);
+// Bilder bis 10 MB erscheinen als Bild, kurze Videos als Video zum Abspielen; alles andere geht als Datei zum Herunterladen (social-files.js)
+// confirm: Die Datei kam durch Hineinziehen oder Einfuegen, nicht ueber die Auswahl. Dann fragt Game Hub bei Dateien nach,
+// damit nicht versehentlich etwas Falsches hinausgeht (ein Bild oder kurzes Video erkennt man sofort im Chat und kann es loeschen).
+async function sendFile(file, text, confirm) {
+  if (/^image\/(png|jpeg|gif|webp)$/.test(file.type) && file.size <= 10 * 1024 * 1024 - 1024) return sendImage(file, text);
+  if (/^video\/(mp4|webm)$/.test(file.type) && file.size > 0 && file.size <= VIDEO_MAX) return sendVideo(file, text);
+  const room = social.room, r = roomOf(room);
+  if (confirm && filesOk() && r && file.size > 0 && file.size <= net.files.max
+    && !await ask({ title: 'Datei senden?', text: `„${file.name || 'Datei'}“ (${fmtBytes(file.size)}) geht an alle in ${r.private || r.icon ? '' : '#'}${r.name}.`, ok: 'Senden' })) return;
+  return sendBigFile(file, text, room);
+}
 // Ein Video wird erst beim Klick geholt: alle Teile laden, entschluesseln, zusammensetzen
 const videoUrls = new Map();
 function videoUrl(att, progress) {
@@ -240,7 +260,7 @@ function onNet(m) {
       if (!d.configured) { net.me = null; net.members = []; net.rooms = []; net.voice = {}; chats.clear(); E2E.reset(); social.room = ''; }
       break;
     case 'hello':
-      net.me = d.me; net.members = d.members; net.lobbies = d.lobbies; net.rooms = d.rooms || []; net.voice = d.voice || {}; net.version = d.version || 1;
+      net.me = d.me; net.members = d.members; net.lobbies = d.lobbies; net.rooms = d.rooms || []; net.voice = d.voice || {}; net.version = d.version || 1; net.files = d.files && typeof d.files === 'object' ? d.files : null;
       for (const r of net.rooms) lastSeen.set(r.id, Math.max(lastSeen.get(r.id) || 0, r.last || 0));
       for (const c of chats.values()) c.loaded = false;   // nach einer Unterbrechung kann etwas fehlen: neu laden
       if (net.version >= 2) applyDevices(d.devices).then(() => E2E.syncAll()).then(() => { afterKeys(); if (Voice.st.room) Voice.resume(); if (view.page === 'friends' && social.room) openRoom(social.room, true); }).catch(e => console.warn(e));
@@ -436,7 +456,7 @@ function msgNode(v, prev, reacts) {
     v.state === 'ok' && !v.verified && mk('span', { className: 'warn', title: 'Die Unterschrift passt zu keinem Gerät, das dieser PC von diesem Mitglied kennt.' }, ico('info'), 'nicht bestätigt')));
   if (v.state === 'nokey') body.append(mk('div', { className: 'mText dim', textContent: 'Für diese Nachricht hat dieses Gerät keinen Schlüssel.' }));
   else if (v.state !== 'ok') body.append(mk('div', { className: 'mText dim', textContent: 'Diese Nachricht lässt sich nicht entschlüsseln.' }));
-  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : '') }, SYMBOLS.rich(v.text))); if (v.att) body.append(v.att.video ? videoNode(v.att) : imageNode(v.att)); }
+  else { if (v.text) body.append(mk('div', { className: 'mText' + (onlyEmoji(v.text) ? ' big' : '') }, SYMBOLS.rich(v.text))); if (v.att) body.append(v.att.file ? fileNode(v.att, v) : v.att.video ? videoNode(v.att) : imageNode(v.att)); }
   body.append(reactRow(v, reacts));
   node.append(cont ? mk('time', { className: 'mSide', textContent: timeOf(v.at) }) : avatar(v.from, 'mAv'), body, acts);
   return node;

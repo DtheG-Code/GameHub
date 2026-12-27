@@ -62,7 +62,7 @@ namespace GameHub
         public bool Windowed, TestPage, ScanOnly, Fast, Tray, OnlyManual, FakeMedia, FakeDevice;
         public int WaitPid;
         public string UpdateApi;
-        public string ScanOutput, DataDir;
+        public string ScanOutput, DataDir, SaveDir;
 
         public static Options Parse(string[] args)
         {
@@ -80,6 +80,7 @@ namespace GameHub
             else if (a.StartsWith("--wait-pid=")) int.TryParse(a.Substring(11), out o.WaitPid);   // nach einem Update: warten, bis die alte Sitzung beendet ist
             else if (a.StartsWith("--update-api=")) o.UpdateApi = a.Substring(13);                // fuer Tests: andere Adresse fuer die Update-Auskunft
                 else if (a.StartsWith("--data=")) o.DataDir = a.Substring(7);
+                else if (a.StartsWith("--save-dir=")) o.SaveDir = a.Substring(11);   // fuer Tests (nur mit --debug-port): Dateien aus dem Chat ohne Dialog in diesen Ordner speichern
                 else if (a.StartsWith("--scan=")) { o.ScanOnly = true; o.ScanOutput = a.Substring(7); }
             }
             return o;
@@ -283,6 +284,7 @@ namespace GameHub
                 var set = ReadSettings() as Dict;
                 if (!quitting && e.CloseReason == CloseReason.UserClosing && launcher != null && (Flag(set, "closeToTray", false) || hotbar != null)) { e.Cancel = true; HideToTray(); return; }
                 EndSessions(true);
+                SaveCleanup();
                 if (net != null) net.Stop();
                 tray.Visible = false;
                 if (hotbar != null) hotbar.Close();
@@ -589,6 +591,26 @@ namespace GameHub
                         msg.Unregister(3);
                         if (m.ContainsKey("on") && m["on"] is bool && (bool)m["on"]) hotkeyState["mute"] = msg.Register(3, Str(ReadSettings() as Dict, "hotkeyMute") ?? "Ctrl+Alt+M");
                         break;
+                    case "fileSave":
+                    case "fileSaveEnd":
+                        {
+                            var tag = Str(m, "tag");
+                            try
+                            {
+                                var v = Str(m, "type") == "fileSave" ? SaveStart(Str(m, "name"), Num(m, "size")) : SaveEnd(Str(m, "token"), Flag(m, "ok", false));
+                                Send(launcher, "net", new Dict { { "t", "reply" }, { "d", new Dict { { "tag", tag }, { "ok", true }, { "data", v } } } });
+                            }
+                            catch (Exception ex) { Send(launcher, "net", new Dict { { "t", "reply" }, { "d", new Dict { { "tag", tag }, { "ok", false }, { "error", ex.Message } } } }); }
+                            break;
+                        }
+                    case "fileReveal":
+                        {
+                            // Zeigt nur Dateien, die in dieser Sitzung ueber den Speichern-Dialog entstanden sind
+                            SaveJob job;
+                            var token = Str(m, "token");
+                            if (token != null && saves.TryGetValue(token, out job) && job.Out == null && File.Exists(job.Path)) Process.Start("explorer.exe", "/select,\"" + job.Path + "\"");
+                            break;
+                        }
                     case "netCall":
                         {
                             var path = Str(m, "path");
@@ -827,8 +849,92 @@ namespace GameHub
         static readonly HashSet<string> NetPaths = new HashSet<string> { "/v1/invite", "/v1/link", "/v1/members/remove", "/v1/members/roles", "/v1/roles/save", "/v1/roles/remove", "/v1/me", "/v1/profile", "/v1/avatar/remove", "/v1/banner/remove", "/v1/device/endorse", "/v1/device/remove",
             "/v1/lobby/create", "/v1/lobby/join", "/v1/lobby/leave", "/v1/lobby/invite", "/v1/lobby/ready", "/v1/lobby/start",
             "/v1/room/create", "/v1/room/update", "/v1/room/remove", "/v1/room/leave", "/v1/room/keys/get", "/v1/room/keys/put", "/v1/room/send", "/v1/room/history", "/v1/room/delete", "/v1/room/typing",
-            "/v1/voice/join", "/v1/voice/leave", "/v1/voice/state", "/v1/voice/signal" };
-        static readonly string[] NetFiles = { "GET /blob", "GET /avatar", "GET /banner", "PUT /blob", "PUT /avatar", "PUT /banner" };
+            "/v1/voice/join", "/v1/voice/leave", "/v1/voice/state", "/v1/voice/signal", "/v1/file/start", "/v1/file/abort" };
+        static readonly string[] NetFiles = { "GET /blob", "GET /avatar", "GET /banner", "PUT /blob", "PUT /avatar", "PUT /banner", "GET /file", "PUT /file" };
+
+        // ---- Grosse Dateien aus dem Chat speichern ----
+        // Das Fenster holt und entschluesselt Stueck fuer Stueck und reicht jedes Stueck hierher; geschrieben wird nur in die Datei,
+        // die der Nutzer im Speichern-Dialog selbst gewaehlt hat. Das Fenster erfaehrt den Pfad nicht und kann keinen anderen nennen.
+        class SaveJob { public string Path, Temp; public FileStream Out; public long Size, Written; public int Next; }
+        readonly Dictionary<string, SaveJob> saves = new Dictionary<string, SaveJob>();
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+
+        static string QueryValue(Uri uri, string key)
+        {
+            foreach (var p in uri.Query.TrimStart('?').Split('&')) { var i = p.IndexOf('='); if (i > 0 && p.Substring(0, i) == key) return Uri.UnescapeDataString(p.Substring(i + 1)); }
+            return null;
+        }
+        static string SafeFileName(string name)
+        {
+            name = new string((name ?? "").Select(c => c < 32 || Path.GetInvalidFileNameChars().Contains(c) ? '_' : c).ToArray()).Trim().TrimEnd('.', ' ');
+            if (name.Length > 120) { var ext = Path.GetExtension(name); if (ext.Length > 16) ext = ""; name = name.Substring(0, 120 - ext.Length) + ext; }
+            // Namen, die Windows fuer Geraete reserviert, lassen sich nicht anlegen
+            if (name.Length == 0 || Regex.IsMatch(Path.GetFileNameWithoutExtension(name), "^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", RegexOptions.IgnoreCase)) name = "Datei" + (name.Length == 0 ? "" : "-" + name);
+            return name;
+        }
+        // Wie ein Browser: Die Datei traegt den Vermerk "aus dem Internet", damit Windows vor dem Ausfuehren prueft und warnt.
+        static void MarkFromInternet(string path)
+        {
+            try
+            {
+                using (var h = CreateFileW(path + ":Zone.Identifier", 0x40000000, 0, IntPtr.Zero, 2, 0x80, IntPtr.Zero))
+                {
+                    if (h.IsInvalid) return;
+                    using (var fs = new FileStream(h, FileAccess.Write)) { var b = Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n"); fs.Write(b, 0, b.Length); }
+                }
+            }
+            catch (Exception) { }
+        }
+        Dict SaveStart(string name, double size)
+        {
+            if (!(size > 0) || size > 6L * 1024 * 1024 * 1024) throw new Exception("Die Datei hat keine gültige Größe.");
+            string path;
+            var test = opt.DebugPort > 0 && !string.IsNullOrEmpty(opt.SaveDir) && Directory.Exists(opt.SaveDir);
+            if (test) path = Path.Combine(Path.GetFullPath(opt.SaveDir), SafeFileName(name));
+            else using (var d = new SaveFileDialog { Title = "Datei speichern", FileName = SafeFileName(name), OverwritePrompt = true, AddExtension = false, Filter = "Alle Dateien|*.*" })
+            {
+                var last = Str(ReadSettings() as Dict, "saveDir");
+                var downloads = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+                d.InitialDirectory = !string.IsNullOrEmpty(last) && Directory.Exists(last) ? last : Directory.Exists(downloads) ? downloads : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                if (d.ShowDialog(this) != DialogResult.OK) return new Dict { { "token", "" } };
+                path = Path.GetFullPath(d.FileName);
+            }
+            try { var drive = new DriveInfo(Path.GetPathRoot(path)); if (drive.AvailableFreeSpace < (long)size + 64L * 1024 * 1024) throw new IOException("platz"); }
+            catch (IOException ex) { if (ex.Message == "platz") throw new Exception("Auf dem Laufwerk ist nicht genug Platz für diese Datei."); }
+            catch (Exception) { }   // Netzlaufwerk ohne Auskunft: dann zeigt es sich beim Schreiben
+            if (!test) SaveSettings(new Dict { { "saveDir", Path.GetDirectoryName(path) } });
+            var job = new SaveJob { Path = path, Temp = path + ".gh-teil", Size = (long)size };
+            try { job.Out = new FileStream(job.Temp, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true); }
+            catch (Exception) { throw new Exception("In diesen Ordner lässt sich nicht schreiben."); }
+            var token = Guid.NewGuid().ToString("N");
+            saves[token] = job;
+            return new Dict { { "token", token }, { "name", Path.GetFileName(path) } };
+        }
+        Dict SaveEnd(string token, bool ok)
+        {
+            SaveJob job;
+            if (token == null || !saves.TryGetValue(token, out job)) throw new Exception("Diese Übertragung gibt es nicht mehr.");
+            if (job.Out == null) return new Dict { { "name", Path.GetFileName(job.Path) } };
+            var whole = ok && job.Written == job.Size;
+            try { job.Out.Dispose(); } catch (Exception) { whole = false; }
+            job.Out = null;
+            if (!whole)
+            {
+                try { File.Delete(job.Temp); } catch (Exception) { }
+                saves.Remove(token);
+                if (ok) throw new Exception("Die Datei ist nicht vollständig angekommen.");
+                return new Dict();
+            }
+            try { if (File.Exists(job.Path)) File.Delete(job.Path); File.Move(job.Temp, job.Path); }
+            catch (Exception) { try { File.Delete(job.Temp); } catch (Exception) { } saves.Remove(token); throw new Exception("Die Datei ließ sich nicht an ihren Platz legen. Ist sie in einem anderen Programm geöffnet?"); }
+            MarkFromInternet(job.Path);
+            return new Dict { { "name", Path.GetFileName(job.Path) } };
+        }
+        void SaveCleanup()
+        {
+            foreach (var job in saves.Values.Where(j => j.Out != null)) { try { job.Out.Dispose(); } catch (Exception) { } try { File.Delete(job.Temp); } catch (Exception) { } job.Out = null; }
+        }
 
         async void OnNetResource(object sender, CoreWebView2WebResourceRequestedEventArgs e)
         {
@@ -839,6 +945,21 @@ namespace GameHub
             {
                 var uri = new Uri(e.Request.Uri);
                 if (e.Request.Method == "OPTIONS") { e.Response = env.CreateWebResourceResponse(null, 204, "No Content", head); return; }
+                if (e.Request.Method == "PUT" && uri.AbsolutePath == "/local/part")
+                {
+                    // Ein entschluesseltes Stueck einer grossen Datei: der Reihe nach an die gewaehlte Datei anhaengen
+                    SaveJob job; int n;
+                    var token = QueryValue(uri, "t");
+                    if (token == null || !saves.TryGetValue(token, out job) || job.Out == null || !int.TryParse(QueryValue(uri, "n"), out n)) { e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", head); return; }
+                    byte[] part;
+                    using (var ms = new MemoryStream()) { if (e.Request.Content != null) e.Request.Content.CopyTo(ms); part = ms.ToArray(); }
+                    if (n != job.Next || part.Length == 0 || part.Length > 9 * 1024 * 1024 || job.Written + part.Length > job.Size) { e.Response = env.CreateWebResourceResponse(null, 409, "Conflict", head); return; }
+                    job.Next++;   // vor dem Schreiben: Ein zweites Stueck mit derselben Nummer kommt so nie dazwischen
+                    try { await job.Out.WriteAsync(part, 0, part.Length); job.Written += part.Length; }
+                    catch (Exception) { e.Response = env.CreateWebResourceResponse(null, 507, "Insufficient Storage", head); return; }
+                    e.Response = env.CreateWebResourceResponse(null, 204, "No Content", head);
+                    return;
+                }
                 if (net == null || !NetFiles.Contains(e.Request.Method + " " + uri.AbsolutePath)) { e.Response = env.CreateWebResourceResponse(null, 404, "Not Found", head); return; }
                 byte[] body = null;
                 if (e.Request.Method == "PUT")
@@ -846,7 +967,7 @@ namespace GameHub
                     using (var ms = new MemoryStream()) { if (e.Request.Content != null) e.Request.Content.CopyTo(ms); body = ms.ToArray(); }
                     if (body.Length > 11 * 1024 * 1024) { e.Response = env.CreateWebResourceResponse(null, 413, "Too Large", head); return; }
                 }
-                var r = await net.Raw(new HttpMethod(e.Request.Method), "/v1" + uri.AbsolutePath + uri.Query, body, e.Request.Headers.Contains("Content-Type") ? e.Request.Headers.GetHeader("Content-Type") : null);
+                var r = await net.Raw(new HttpMethod(e.Request.Method), "/v1" + uri.AbsolutePath + uri.Query, body, e.Request.Headers.Contains("Content-Type") ? e.Request.Headers.GetHeader("Content-Type") : null, uri.AbsolutePath == "/file");
                 // Profilbilder und Banner tragen ihre Fassung in der Adresse: Sie duerfen im Speicher des Fensters bleiben
                 var keep = e.Request.Method == "GET" && r.Item1 == 200 && (uri.AbsolutePath == "/avatar" || uri.AbsolutePath == "/banner");
                 if (keep) head = head.Replace("Cache-Control: no-store", "Cache-Control: private, max-age=31536000, immutable");

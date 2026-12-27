@@ -25,7 +25,7 @@ namespace GameHub
         readonly string file, keyBase;
         readonly SynchronizationContext ui = SynchronizationContext.Current;
         Dict cfg;
-        HttpClient http, stream;
+        HttpClient http, stream, slow;   // slow: Stuecke grosser Dateien, die auf langsamen Leitungen laenger als 20 Sekunden brauchen
         CancellationTokenSource cts;
         string token;
         public Action<string, object> OnEvent;   // Ereignis des Servers oder "state"
@@ -126,15 +126,16 @@ namespace GameHub
         }
 
         // Dateien (verschluesselte Anhaenge, Profilbilder) holen oder ablegen
-        public async Task<Tuple<int, byte[], string>> Raw(HttpMethod method, string pathAndQuery, byte[] body, string type)
+        public async Task<Tuple<int, byte[], string>> Raw(HttpMethod method, string pathAndQuery, byte[] body, string type, bool big = false)
         {
-            if (http == null || token == null) return Tuple.Create(503, new byte[0], "");
+            var client = big ? slow : http;
+            if (client == null || http == null || token == null) return Tuple.Create(503, new byte[0], "");
             for (int attempt = 0; ; attempt++)
             {
                 var req = new HttpRequestMessage(method, S("url") + pathAndQuery);
                 req.Headers.TryAddWithoutValidation("Authorization", "Bearer " + token);
                 if (body != null) { req.Content = new ByteArrayContent(body); req.Content.Headers.TryAddWithoutValidation("Content-Type", string.IsNullOrEmpty(type) ? "application/octet-stream" : type); }
-                using (var res = await http.SendAsync(req).ConfigureAwait(false))
+                using (var res = await client.SendAsync(req).ConfigureAwait(false))
                 {
                     if ((int)res.StatusCode == 401 && attempt == 0) { bool again = false; try { again = await Login(http); } catch (Exception) { } if (again) continue; }
                     var bytes = await res.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
@@ -249,7 +250,10 @@ namespace GameHub
                 case "raum_voll": return "Der Sprachraum ist voll (höchstens acht).";
                 case "zu_viele_raeume": return "Mehr Räume lässt der Server nicht zu.";
                 case "speicher_voll": return "Der Speicher für Anhänge auf dem Server ist voll.";
-                case "zu_gross": return "Die Datei ist zu groß (höchstens 10 MB).";
+                case "zu_gross": return "Die Datei ist zu groß.";
+                case "anteil_voll": return "Dein Anteil am Speicher für Dateien auf dem Server ist voll. Lösch ältere Nachrichten mit Dateien.";
+                case "zu_viele_uploads": return "Es laufen schon zu viele Uploads von dir. Warte, bis einer fertig ist.";
+                case "datei_unvollstaendig": return "Die Datei ist auf dem Server nicht vollständig angekommen.";
                 case "schluessel_veraltet": return "schluessel_veraltet";
                 case "schon_vorhanden": return "schon_vorhanden";
                 case "unbekannt": return "Das gibt es auf dem Server nicht. Ist der Server auf dem neuesten Stand?";
@@ -265,6 +269,7 @@ namespace GameHub
             cts = new CancellationTokenSource();
             http = Client(S("pin"), TimeSpan.FromSeconds(20));
             stream = Client(S("pin"), Timeout.InfiniteTimeSpan);
+            slow = Client(S("pin"), TimeSpan.FromSeconds(125));   // der Server gibt einer Anfrage zwei Minuten
             var t = cts.Token;
             Task.Run(() => Loop(t));
         }
@@ -274,6 +279,7 @@ namespace GameHub
             if (cts != null) { cts.Cancel(); cts = null; }
             if (http != null) { http.Dispose(); http = null; }
             if (stream != null) { stream.Dispose(); stream = null; }
+            if (slow != null) { slow.Dispose(); slow = null; }
             token = null;
             SetStatus(Configured ? "getrennt" : "aus");
         }
